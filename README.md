@@ -69,8 +69,6 @@ history and compares your last two scanned days with the days before:
 - **List or Categories.** The same items as one list, or laid out like the
   auction house's Browse tab: Weapons, Armor, Trade Goods and so on, then
   their subcategories, each box with its count and top items.
-- **In tooltips,** one line on items that are moving, like "Demand rising:
-  price +40%, supply -35% in 9 days".
 
 ## Thanks
 

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+- Sell tab: pick which price goes in by itself: a step under the median (the default), the lowest, or a step under the lowest. Thanks to Diogen8.
 
 - Market moves: no more 100-item cap. Rising and Falling list every item that moved 25% or more (worth 10 silver or more, 3 or more on sale); the tabs and the line at the bottom show the real counts.
 - Market moves: a Categories view beside the List (tabs under the window on the right; the choice is kept per character), laid out as the auction house's Browse list: boxes in a grid, three across, for its categories in its order (Weapons, Armor, Containers, Consumables, Trade Goods, Ammo, Recipes, Quest Items, Miscellaneous, and Other last for items the game has no data on yet). Click a category for its subcategories as boxes (Armor: Cloth, Leather, Mail, Plate...; Weapons: One-Handed, Two-Handed, Ranged, Miscellaneous), click a subcategory for all its items as the list. Each box: the count on top and the first 4 items in the order of the column clicked (icon, name, price move; price now, demand, supply move), "+N more" under them. The Back button goes one step up, to where you were; the Categories tab goes to the top. Items no category takes go to Miscellaneous; items a category takes but none of its subcategories, to an "Other" box inside it. Once the auction house has been opened, its own category list is used.

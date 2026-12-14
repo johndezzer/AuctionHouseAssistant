@@ -20,8 +20,8 @@ local function Make()
 	what:SetJustifyH("LEFT")
 	what:SetSpacing(4)
 	what:SetText(
-		"|cffffd200At the auction house, Sell tab:|r the price set to the median of the listings, the listings"
-		.. " like yours and the others apart, your past sales of the item.\n"
+		"|cffffd200At the auction house, Sell tab:|r how many are on sale, the lowest and the median, the listings"
+		.. " like yours first, the price put in your way, a chart of the item's past prices.\n"
 		.. "|cffffd200Market moves|r (/market, or the coins button at the minimap): items whose price and supply"
 		.. " moved, from Auctionator's full scans.")
 

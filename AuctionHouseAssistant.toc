@@ -1,7 +1,7 @@
 ## Interface: 11509, 20506, 16001
 ## Title: Auction House Assistant
 ## Notes: Auction house: a sell price from the median of the listings, a price history of what you looked at, market moves from Auctionator's scans (/market).
-## Version: 0.5.0
+## Version: 0.6.0
 ## Author: John Dezzer
 ## OptionalDeps: JohnDezzerAdventurerAssistant, Auctionator
 ## SavedVariables: AuctionHouseAssistantGlobal
