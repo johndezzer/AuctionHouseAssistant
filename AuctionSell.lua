@@ -245,12 +245,39 @@ local function ItemIDOf(owner)
 		return C_Item.GetItemID(loc)
 	end
 end
-local function AutoPrice(owner, full, itemID, median)
+-- Which price is put in (user, 2026-12-09): one step under the median (as
+-- before), the lowest, or one step under the lowest (as the Min button: the
+-- lowest itself when it is yours). For the whole account:
+-- AuctionHouseAssistantGlobal.ahPriceMode. Chosen with the radio buttons under the
+-- panel.
+local MODES = {
+	{ "median", "Median, a step under" },
+	{ "low", "Lowest" },
+	{ "underLow", "Lowest, a step under" },
+}
+local function PriceMode()
+	local m = type(AuctionHouseAssistantGlobal) == "table" and AuctionHouseAssistantGlobal.ahPriceMode
+	for _, mode in ipairs(MODES) do
+		if mode[1] == m then return m end
+	end
+	return "median"
+end
+
+-- low: the lowest that is not a dump (as the panel's "Lowest"); lowOwn: it
+-- is yours. Without a lowest: by the median.
+local function AutoPrice(owner, full, itemID, median, low, lowOwn)
 	if auto[owner] or not (full and itemID and median and median > 0) then return end
 	-- Results of the item in the frame, not of the one before it.
 	if ItemIDOf(owner) ~= itemID then return end
 	auto[owner] = true
-	local v = Under(median)
+	local mode, v = PriceMode(), nil
+	if low and low > 0 and mode == "low" then
+		v = low
+	elseif low and low > 0 and mode == "underLow" then
+		v = lowOwn and low or Under(low)
+	else
+		v = Under(median)
+	end
 	if owner.PriceInput:GetAmount() ~= v then SetPrice(owner, v) end
 end
 
@@ -1046,7 +1073,7 @@ local function ItemLabel()
 	local more = view.full and "" or "+"
 	local price = sell.PriceInput:GetAmount()
 	local e = {}
-	local key, names, groups, idx, autoMedian
+	local key, names, groups, idx, autoMedian, autoLow, autoLowOwn
 	if view.gear then
 		local eLow, eMedian, oLow, oMedian
 		local hasE, hasO = #view.exact > 0, #view.other > 0
@@ -1073,8 +1100,14 @@ local function ItemLabel()
 			-- The exact item: its name carries the suffix ("of Spirit").
 			key = ("g:%d:%s:%d"):format(t.itemID or 0, t.name or "", t.level or 0)
 			groups = { { #view.exact, eLow, eMedian }, { #view.other, oLow, oMedian } }
-			-- The median of the exact ones, else of the other variants.
+			-- The median of the exact ones, else of the other variants; the
+			-- lowest likewise.
 			autoMedian = eMedian or oMedian
+			if eMedian then
+				autoLow, autoLowOwn = eLow, eLow and exactOwn[eLow]
+			else
+				autoLow, autoLowOwn = oLow, oLow and otherOwn[oLow]
+			end
 			if both then
 				names = { "Exactly like yours", "Other variants" }
 			elseif hasO then
@@ -1095,13 +1128,13 @@ local function ItemLabel()
 		key = "i:" .. sell.listDisplayedItemKey.itemID
 		names = { "On sale" }
 		groups = { { #allP, low, median } }
-		autoMedian = median
+		autoMedian, autoLow, autoLowOwn = median, low, low and allOwn[low]
 	end
 	if key and view.full then Record(key, groups) end
 	ShowPanel(sell, e)
 	ShowHistory(key, names, idx)
 	-- Last: putting the price in shows the panel again with it.
-	AutoPrice(sell, view.full, sell.listDisplayedItemKey.itemID, autoMedian)
+	AutoPrice(sell, view.full, sell.listDisplayedItemKey.itemID, autoMedian, autoLow, autoLowOwn)
 end
 
 -- Stacks: every item counts, so a stack of 12 weighs as 12 auctions of one.
@@ -1151,7 +1184,7 @@ local function CommodityLabel()
 	if full then Record(key, { { units, low, median } }) end
 	ShowPanel(cSell, e)
 	ShowHistory(key, names)
-	AutoPrice(cSell, full, itemID, median)
+	AutoPrice(cSell, full, itemID, median, low, low and own[low])
 end
 
 local function Safely(step, fn)
@@ -1162,6 +1195,51 @@ local function Safely(step, fn)
 end
 local SafeItemLabel = Safely("AuctionSell label", ItemLabel)
 local SafeCommodityLabel = Safely("AuctionSell stacks", CommodityLabel)
+
+-- The choice of price put in (PriceMode), right in the Sell tab (user,
+-- 2026-12-09): a small frame under the panel, one radio button a line.
+-- A new choice puts the price in again for the item in the frame.
+local modeBox
+local function ModeBox()
+	if modeBox then return modeBox end
+	local shell = Panel().shell
+	local box = ns.AHShell(shell, "Price put in", Rock())
+	box:SetPoint("TOPLEFT", shell, "BOTTOMLEFT", 0, 2)
+	box:SetPoint("TOPRIGHT", shell, "BOTTOMRIGHT", 0, 2)
+	local inner = CreateFrame("Frame", nil, box)
+	ns.AHInset(inner, box, Rock())
+	box.radios = {}
+	local LINE = 20
+	for i, mode in ipairs(MODES) do
+		local ok, r = pcall(CreateFrame, "CheckButton", nil, inner, "UIRadioButtonTemplate")
+		if not ok then r = CreateFrame("CheckButton", nil, inner, "UICheckButtonTemplate") end
+		r:SetSize(16, 16)
+		r:SetPoint("TOPLEFT", inner, "TOPLEFT", 6, -6 - (i - 1) * LINE)
+		local t = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		t:SetPoint("LEFT", r, "RIGHT", 4, 0)
+		t:SetText(mode[2])
+		if r.text then r.text:SetText("") end
+		if r.Text then r.Text:SetText("") end
+		r.mode = mode[1]
+		r:SetScript("OnClick", function(self)
+			if type(AuctionHouseAssistantGlobal) ~= "table" then AuctionHouseAssistantGlobal = {} end
+			AuctionHouseAssistantGlobal.ahPriceMode = self.mode
+			for _, o in ipairs(box.radios) do o:SetChecked(o.mode == self.mode) end
+			auto[sell] = nil
+			if cSell then auto[cSell] = nil end
+			if sell and sell:IsShown() then SafeItemLabel() end
+			if cSell and cSell:IsShown() then SafeCommodityLabel() end
+		end)
+		box.radios[i] = r
+	end
+	box:SetHeight(ns.SHELL_T + ns.SHELL_B + 12 + #MODES * LINE)
+	box:SetScript("OnShow", function(self)
+		local m = PriceMode()
+		for _, o in ipairs(self.radios) do o:SetChecked(o.mode == m) end
+	end)
+	modeBox = box
+	return box
+end
 
 -- ------------------------------------------------------------ setup
 local ev = CreateFrame("Frame")
@@ -1184,6 +1262,10 @@ local function Setup()
 	-- Another item put in: its price put in again (AutoPrice). Before the
 	-- label's hook, so the label sees it.
 	hooksecurefunc(sell, "SetItem", function() auto[sell] = nil end)
+	do
+		local ok, err = pcall(ModeBox)
+		if not ok then Report("AuctionSell price choice", err) end
+	end
 	-- Price typed, quantity or duration changed, another item put in.
 	hooksecurefunc(sell, "UpdatePostState", SafeItemLabel)
 	hooksecurefunc(sell, "SetItem", SafeItemLabel)

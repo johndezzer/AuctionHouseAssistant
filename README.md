@@ -42,6 +42,8 @@ or item level, so the price can come from a different item.
   in red when you're leaving money on the table.
 - **Min and Median buttons** put in one copper under the lowest or under
   the median. Posting is still your own click on Create Auction.
+- **Which price goes in by itself.** Under the panel, pick one: a step under
+  the median (the default), the lowest, or a step under the lowest.
 - **Price history.** Every time you look at an item, its count, lowest and
   median are kept, and drawn as a chart beside the panel, so you can see
   where the price has been.

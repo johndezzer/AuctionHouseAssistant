@@ -9,7 +9,7 @@ local TITLE = "Auction House Assistant"
 local DB_NAME, GLOBAL_NAME = "AuctionHouseAssistantDB", "AuctionHouseAssistantGlobal"
 -- The old addon's settings that are this one's ("all": every one but SKIP).
 local DB_KEYS = { "marketMinimap" }
-local GLOBAL_KEYS = { "ahHistory" }
+local GLOBAL_KEYS = { "ahHistory", "ahPriceMode" }
 local SKIP = {  }
 
 local IsLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
