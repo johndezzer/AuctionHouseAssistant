@@ -6,19 +6,69 @@ For World of Warcraft Forever.
 
 - **[Auctionator](https://www.curseforge.com/wow/addons/auctionator)**:
   Market moves are read from its price history, and the prices in item
-  tooltips are its own. Without Auctionator only the sell price and your
-  past sales are left.
+  tooltips are its own. Without Auctionator only the help in the Sell tab
+  is left.
 
-Auction House Assistant still loads without it.
+Auction House Assistant still loads without it. With **Bag Assistant**, the
+price moves also show as arrows on your bag slots.
 
-## What it does
+## What it's for
 
-- In the game's own Sell tab: a sell price from the median of the
-  listings, and your past sales.
-- Market moves (/market), after an Auctionator scan: the items whose price
-  rose or fell 25% or more, as a list or by the auction house's
-  categories.
-- A minimap button.
+Selling on the auction house is mostly guessing: the game suggests a price
+from whatever auction happens to be cheapest, mixes your "of the Eagle"
+sword with every other suffix, and tells you nothing about whether prices
+are going up or down. Auction House Assistant shows you what an item
+really sells for, and which items are worth buying, holding or dumping
+right now.
+
+## How it helps
+
+### Pricing what you sell
+
+**The problem:** the game's Sell tab puts in a price from the cheapest
+auction, even when that's one player dumping a stack far under everyone
+else. For gear, it counts every variant of the item, whatever its suffix
+or item level, so the price can come from a different item.
+
+**How it's solved:** in the game's own Sell tab:
+
+- **Your exact item first.** For gear, the list shows the auctions of your
+  exact item (same suffix, same item level) on top, then a gold line, then
+  the other variants.
+- **A price panel** beside the window: how many are on sale, the lowest
+  price and the median. Dumps, the few auctions far under the rest, are in
+  red and don't count as the lowest.
+- **Your price against the market.** Your price is set against the lowest,
+  in red when you're leaving money on the table.
+- **Min and Median buttons** put in one copper under the lowest or under
+  the median. Posting is still your own click on Create Auction.
+- **Price history.** Every time you look at an item, its count, lowest and
+  median are kept, and drawn as a chart beside the panel, so you can see
+  where the price has been.
+
+### Which prices are moving
+
+**The problem:** you scan with Auctionator, but a scan is one day's
+snapshot. You can't see that ore has gone up 40% in a week while fewer and
+fewer people are selling it.
+
+**How it's solved:** Auction House Assistant reads Auctionator's price
+history and compares your last two scanned days with the days before:
+
+- **After a scan,** one line in chat: how many items rose and how many
+  fell.
+- **Market moves** (`/market` or the minimap button): every item that moved
+  25% or more, in a Rising and a Falling tab. Too cheap or too rare items
+  are left out, so the list isn't noise. Each row shows the price now, the
+  price move and the supply move.
+- **Demand.** Auctionator sees no sales, so demand is read from price and
+  supply together: price up and supply down means demand is rising; the
+  other way round, falling.
+- **List or Categories.** The same items as one list, or laid out like the
+  auction house's Browse tab: Weapons, Armor, Trade Goods and so on, then
+  their subcategories, each box with its count and top items.
+- **In tooltips,** one line on items that are moving, like "Demand rising:
+  price +40%, supply -35% in 9 days".
 
 ## Thanks
 
