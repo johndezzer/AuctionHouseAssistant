@@ -9,7 +9,7 @@ For World of Warcraft Forever.
   tooltips are its own. Without Auctionator only the help in the Sell tab
   is left.
 
-Auction House Assistant still loads without it. With **Bag Assistant**, the
+Auction House Assistant still loads without it. With **[Bag Assistant](https://github.com/johndezzer/BagAssistant)**, the
 price moves also show as arrows on your bag slots.
 
 ## What it's for
@@ -72,6 +72,6 @@ history and compares your last two scanned days with the days before:
 
 ## Thanks
 
-**Auctionator** by **plusmouse** and **Borjamacare**: its scans and price
+**[Auctionator](https://www.curseforge.com/wow/addons/auctionator)** by **plusmouse** and **Borjamacare**: its scans and price
 history are what Market moves is made from. The minimap button uses
 LibDBIcon-1.0 when another addon brings it. Thank you!
