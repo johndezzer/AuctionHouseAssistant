@@ -30,7 +30,9 @@ local MIN_DAYS = RECENT_DAYS + MIN_BASE
 -- The list leaves out what is too cheap or too rare to mean much.
 local LIST_MIN_PRICE = 1000 -- copper: 10 silver
 local LIST_MIN_SUPPLY = 3 -- items on sale, on average
-local LIST_MAX = 100 -- rows in each list
+-- No cap on the lists (user, 2026-12-13: "no 100 limit at all"): every item
+-- that passes the filters above is in them, the window draws only the rows
+-- in view.
 local NOTICE_EVERY = 300 -- seconds between chat lines
 
 local function Report(step, err)
@@ -181,6 +183,12 @@ local function Trend(link, itemID)
 	end
 end
 ns.marketTrend = Trend
+-- For other addons (Recipe Assistant's mob drops; user, 2026-12-13): an
+-- item's move by its id, { price, supply, now, dir, verdict }, or nil.
+AuctionHouseAssistant_MarketTrend = function(itemID)
+	local ok, t = pcall(Trend, nil, itemID)
+	return ok and t or nil
+end
 
 local function Pct(v)
 	return ("%+d%%"):format(math.floor(v * 100 + (v >= 0 and 0.5 or -0.5)))
@@ -261,6 +269,8 @@ local function AddLine(tooltip, data)
 end
 
 local function HookTooltips()
+	-- Off (user, 2026-12-12: nothing of this addon in item tooltips).
+	if true then return end
 	local function Safe(tooltip, data)
 		local ok, err = pcall(AddLine, tooltip, data)
 		if not ok then Report("Market tooltip", err) end
@@ -277,6 +287,10 @@ end
 -- ------------------------------------------------------------ the whole market
 local market = { rising = {}, falling = {}, ready = false, busy = false }
 local Refresh -- the window, below
+-- The window's order of the shown list, and its categories: built once when
+-- the market, the tab or the sort changes, not on every scroll step (user,
+-- 2026-12-13: with no cap the lists run to thousands).
+local view = { list = {}, dirty = true }
 
 local function ItemIDOf(key)
 	return tonumber(key) or tonumber(key:match("^gr:(%d+):"))
@@ -322,9 +336,8 @@ local function Compute(done)
 		ticker:Cancel()
 		table.sort(rising, function(a, b) return a.price > b.price end)
 		table.sort(falling, function(a, b) return a.price < b.price end)
-		for n = #rising, LIST_MAX + 1, -1 do rising[n] = nil end
-		for n = #falling, LIST_MAX + 1, -1 do falling[n] = nil end
 		market.rising, market.falling, market.ready, market.busy = rising, falling, true, false
+		view.dirty = true
 		if done and done ~= true then done() end
 		if Refresh then Refresh() end
 		local again = market.again
@@ -381,6 +394,20 @@ local NUM_FONT = _G.Number14FontWhite and "Number14FontWhite" or "GameFontHighli
 local COIN_C, COIN_S = 34, 38 -- coin columns, copper on the right
 local win, tab = nil, "rising"
 local sortKey, sortUp -- nil: the biggest move first
+-- Two views of a tab (user, 2026-12-13: "the whole list, and a categories
+-- mode with item tiles in it"; then "tiles like these, not accordions"):
+-- "list", the rows; "categories", the items by the auction house's own
+-- categories (see Tree below) as boxes in a grid, in its order, each with its
+-- count and its first items in the list's order; a click on a box opens its
+-- subcategories as boxes, or, with none, shows all of it as the list (drill).
+local mode = "list"
+local drill -- in categories: the box shown whole as the list, or nil
+local VIEW_H = ROWS * ROW_H -- the area the rows or boxes are drawn in
+local BOX_COLS, BOX_SHOWN, BOX_GAP = 3, 2, 4 -- boxes a row, rows in view
+local BOX_W = math.floor((LIST_W - (BOX_COLS - 1) * BOX_GAP) / BOX_COLS)
+local BOX_H = math.floor((VIEW_H - (BOX_SHOWN - 1) * BOX_GAP) / BOX_SHOWN)
+local BOX_HEAD_H, BOX_ITEM_H = 20, 26
+local BOX_ITEMS = 4 -- items shown in a box; the rest: "+N more", a click
 
 local ICON = {
 	g = "|TInterface\\MoneyFrame\\UI-GoldIcon:13:13:4:0|t", -- as AuctionSell.lua
@@ -513,22 +540,477 @@ local function Sorted()
 	return copy
 end
 
-local function TabText(t, text)
-	t:SetText(text)
-	if PanelTemplates_TabResize then pcall(PanelTemplates_TabResize, t, 0) end
+-- The shown list, in its order: built again only when view.dirty.
+local function View()
+	if view.dirty then
+		view.dirty = false
+		view.list = Sorted()
+		view.groups = nil
+	end
+	return view
 end
 
-function Refresh()
-	if not (win and win:IsShown()) then return end
-	TabText(win.tabs[1], ("Rising (%d)"):format(#market.rising))
-	TabText(win.tabs[2], ("Falling (%d)"):format(#market.falling))
-	for _, h in ipairs(win.heads) do
-		if h.arrow then
-			h.arrow:SetShown(h.key == sortKey)
-			h.arrow:SetRotation(sortUp and 0 or math.pi)
+-- ------------------------------------------------------------ categories
+-- The auction house's own categories, in its order (user, 2026-12-13: "take
+-- the categories from the auction house"): Weapons, Armor, Containers,
+-- Consumables, Trade Goods, Ammo, Recipes, Quest Items, Miscellaneous; and
+-- as there, a category opens into its subcategories, a subcategory into its
+-- items (user, 2026-12-13: "category, click, subcategory, and then the
+-- gear"). A category deeper in the game's tree opens the same way, down to
+-- one with no subcategories: that one shows its items. The tree is the
+-- game's AuctionCategories (Blizzard_AuctionHouseUI, the one Auctionator
+-- reads) once the auction house has been opened; before that a copy of it
+-- below. An item goes to the first category whose filters take its class,
+-- subclass and inventory type, then down into the first subcategory that
+-- takes it; one no category takes, to Miscellaneous; one taken by a category
+-- but none of its subcategories stays in an "Other" box of that category;
+-- one the client knows nothing of yet, to Other at the end (not cached: it
+-- moves when its data comes).
+local WEAPON, MISC = 2, 15 -- item classes (Enum.ItemClass)
+local function F(classID, subClassID) return { classID = classID, subClassID = subClassID } end
+local function G(name, fallback) return type(_G[name]) == "string" and _G[name] or fallback end
+
+-- A subclass's name from the game (localized), else the English one.
+local function SubName(classID, subClassID, english)
+	local get = (C_Item and C_Item.GetItemSubClassInfo) or GetItemSubClassInfo
+	if get then
+		local ok, name = pcall(get, classID, subClassID)
+		if ok and type(name) == "string" and name ~= "" then return name end
+	end
+	return english
+end
+
+-- Subcategories of class classID: { english name, subclass, subclass... };
+-- name = "...": a name of its own instead of the subclass's.
+local function Subs(classID, list)
+	local out = {}
+	for i, e in ipairs(list) do
+		local filters = {}
+		for j = 1, #e do filters[j] = F(classID, e[j]) end
+		out[i] = { name = e.name or SubName(classID, e[1], e.en), filters = filters }
+	end
+	return out
+end
+
+-- The copy, from the classic auction house's list (built when first needed,
+-- so the game's names are there).
+local fallbackTree
+local function FallbackTree()
+	if fallbackTree then return fallbackTree end
+	local function Top(global, english, classID, subs)
+		return { name = G(global, english), filters = { F(classID) }, subCategories = subs }
+	end
+	fallbackTree = {
+		{ name = G("AUCTION_CATEGORY_WEAPONS", "Weapons"), subCategories = Subs(WEAPON, {
+			{ name = G("AUCTION_SUBCATEGORY_ONE_HANDED", "One-Handed"), 0, 4, 7, 15, 13 },
+			{ name = G("AUCTION_SUBCATEGORY_TWO_HANDED", "Two-Handed"), 1, 5, 8, 6, 10 },
+			{ name = G("AUCTION_SUBCATEGORY_RANGED", "Ranged"), 2, 18, 3, 16, 19 },
+			{ name = G("AUCTION_SUBCATEGORY_MISCELLANEOUS", "Miscellaneous"), 20, 14 },
+		}) },
+		Top("AUCTION_CATEGORY_ARMOR", "Armor", 4, Subs(4, {
+			{ en = "Cloth", 1 }, { en = "Leather", 2 }, { en = "Mail", 3 }, { en = "Plate", 4 },
+			{ en = "Shields", 6 }, { en = "Librams", 7 }, { en = "Idols", 8 }, { en = "Totems", 9 },
+			{ en = "Miscellaneous", 0 },
+		})),
+		Top("AUCTION_CATEGORY_CONTAINERS", "Containers", 1, Subs(1, {
+			{ en = "Bag", 0 }, { en = "Soul Bag", 1 }, { en = "Herb Bag", 2 }, { en = "Enchanting Bag", 3 },
+			{ en = "Engineering Bag", 4 },
+		})),
+		Top("AUCTION_CATEGORY_CONSUMABLES", "Consumables", 0, Subs(0, {
+			{ en = "Food & Drink", 5 }, { en = "Potion", 1 }, { en = "Elixir", 2 }, { en = "Flask", 3 },
+			{ en = "Bandage", 7 }, { en = "Item Enhancement", 6 }, { en = "Scroll", 4 },
+			{ name = G("AUCTION_SUBCATEGORY_MISCELLANEOUS", "Miscellaneous"), 8, 0 },
+		})),
+		Top("AUCTION_CATEGORY_TRADE_GOODS", "Trade Goods", 7, Subs(7, {
+			{ en = "Cloth", 5 }, { en = "Leather", 6 }, { en = "Metal & Stone", 7 }, { en = "Meat", 8 },
+			{ en = "Herb", 9 }, { en = "Elemental", 10 }, { en = "Enchanting", 12 }, { en = "Parts", 1 },
+			{ en = "Explosives", 2 }, { en = "Devices", 3 },
+			{ name = G("AUCTION_SUBCATEGORY_MISCELLANEOUS", "Miscellaneous"), 11, 0 },
+		})),
+		Top("AUCTION_CATEGORY_AMMO", "Ammo", 6, Subs(6, { { en = "Arrow", 2 }, { en = "Bullet", 3 } })),
+		Top("AUCTION_CATEGORY_RECIPES", "Recipes", 9, Subs(9, {
+			{ en = "Book", 0 }, { en = "Leatherworking", 1 }, { en = "Tailoring", 2 }, { en = "Engineering", 3 },
+			{ en = "Blacksmithing", 4 }, { en = "Cooking", 5 }, { en = "Alchemy", 6 }, { en = "First Aid", 7 },
+			{ en = "Enchanting", 8 }, { en = "Fishing", 9 },
+		})),
+		Top("AUCTION_CATEGORY_QUEST_ITEMS", "Quest Items", 12),
+		Top("AUCTION_CATEGORY_MISCELLANEOUS", "Miscellaneous", MISC, Subs(MISC, {
+			{ en = "Junk", 0 }, { en = "Reagent", 1 }, { en = "Companion Pets", 2 }, { en = "Holiday", 3 },
+			{ en = "Mount", 5 }, { en = "Other", 4 },
+		})),
+	}
+	return fallbackTree
+end
+
+local function FilterHit(f, cls, sub, inv)
+	if type(f) ~= "table" or f.classID == nil or f.classID ~= cls then return false end
+	if f.subClassID ~= nil and f.subClassID ~= sub then return false end
+	-- The inventory type only when both are known.
+	if f.inventoryType ~= nil and inv ~= nil and f.inventoryType ~= inv then return false end
+	return true
+end
+
+-- A category takes an item by its own filters or one of its subcategories'.
+local function NodeHit(node, cls, sub, inv)
+	if type(node) ~= "table" then return false end
+	if type(node.filters) == "table" then
+		for _, f in ipairs(node.filters) do
+			if FilterHit(f, cls, sub, inv) then return true end
 		end
 	end
-	local list = Sorted()
+	if type(node.subCategories) == "table" then
+		for _, s in ipairs(node.subCategories) do
+			if NodeHit(s, cls, sub, inv) then return true end
+		end
+	end
+	return false
+end
+
+-- Whether a category holds the item class classID anywhere in it.
+local function NodeHas(node, classID)
+	if type(node) ~= "table" then return false end
+	if type(node.filters) == "table" then
+		for _, f in ipairs(node.filters) do
+			if type(f) == "table" and f.classID == classID then return true end
+		end
+	end
+	if type(node.subCategories) == "table" then
+		for _, s in ipairs(node.subCategories) do
+			if NodeHas(s, classID) then return true end
+		end
+	end
+	return false
+end
+
+-- A category as the window keeps it: its name, its key (the names down to
+-- it: "Armor/Cloth"), its place among its kin, its subcategories.
+local function Rec(node, parentKey, order)
+	local name = tostring(node.name or "?")
+	local key = parentKey and (parentKey .. "/" .. name) or name
+	local r = { node = node, label = name, key = key, order = order, children = {} }
+	if type(node.subCategories) == "table" then
+		for j, s in ipairs(node.subCategories) do
+			if type(s) == "table" then r.children[#r.children + 1] = Rec(s, key, j) end
+		end
+	end
+	return r
+end
+
+-- The tree in use: the game's when it has one, else the copy. Changing it
+-- forgets every item's place.
+local OTHER = { key = "\001other", label = "Other", order = math.huge, children = {} }
+local pathCache = {}
+local tree, treeFrom
+local function Tree()
+	local live = type(AuctionCategories) == "table" and AuctionCategories[1] and AuctionCategories or nil
+	local from = live or FallbackTree()
+	if from == treeFrom then return tree end
+	treeFrom = from
+	wipe(pathCache)
+	tree = { tops = {} }
+	for i, node in ipairs(from) do
+		if type(node) == "table" then
+			local r = Rec(node, nil, i)
+			tree.tops[#tree.tops + 1] = r
+			if not tree.misc and NodeHas(node, MISC) then tree.misc = r end
+		end
+	end
+	tree.misc = tree.misc or { key = "\001misc", label = G("AUCTION_CATEGORY_MISCELLANEOUS", "Miscellaneous"), order = #from + 1, children = {} }
+	return tree
+end
+
+-- An item's class, subclass and inventory type from the game's own item
+-- data (GetItemInfoInstant: the client's files, no server query).
+local function ItemClass(itemID)
+	local cls, sub
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+	if instant then
+		local ok, _, _, _, _, _, a, b = pcall(instant, itemID)
+		if ok then cls, sub = a, b end
+	end
+	if type(cls) ~= "number" then
+		local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+		local ok, _, _, _, _, _, _, _, _, _, _, _, a, b = pcall(get, itemID)
+		if ok then cls, sub = a, b end
+	end
+	if type(cls) ~= "number" then return nil end
+	local inv
+	if C_Item and C_Item.GetItemInventoryTypeByID then
+		local ok, v = pcall(C_Item.GetItemInventoryTypeByID, itemID)
+		if ok and type(v) == "number" then inv = v end
+	end
+	return cls, sub, inv
+end
+
+-- An item's categories, top first, down to the deepest that takes it; nil
+-- while its data has not come.
+local function PathOf(itemID)
+	local t = Tree()
+	local p = pathCache[itemID]
+	if p then return p end
+	local cls, sub, inv = ItemClass(itemID)
+	if not cls then return nil end
+	local r = t.misc
+	for _, top in ipairs(t.tops) do
+		if NodeHit(top.node, cls, sub, inv) then
+			r = top
+			break
+		end
+	end
+	p = { r }
+	while r.children[1] do
+		local nextR
+		for _, c in ipairs(r.children) do
+			if NodeHit(c.node, cls, sub, inv) then
+				nextR = c
+				break
+			end
+		end
+		if not nextR then break end
+		p[#p + 1] = nextR
+		r = nextR
+	end
+	pathCache[itemID] = p
+	return p
+end
+
+-- The way down the categories: { key, label } each, top first; the grid
+-- shows what is in the last one (none: the top categories).
+local nav, navOffsets = {}, {} -- and the scroll of each grid left, back to it
+
+-- The boxes of the grid in view, in the auction house's order: { key, label,
+-- order, items (the list's order), kids (opens into subcategories) }. Kept
+-- per place until the list changes.
+local function Groups()
+	local v = View()
+	local was = treeFrom
+	Tree() -- the auction house opened since: its own tree, all sorted again
+	if treeFrom ~= was or not v.groups then v.groups = {} end
+	local d = #nav
+	local where = {}
+	for i = 1, d do where[i] = nav[i].key end
+	where = table.concat(where, "\002")
+	if v.groups[where] then return v.groups[where] end
+	local groups, byKey = {}, {}
+	local rest = d > 0 and { key = "\001rest", label = "Other", order = math.huge, children = {} } or nil
+	v.classPending = false
+	for _, t in ipairs(v.list) do
+		local p = PathOf(t.itemID)
+		local r
+		if not p then
+			v.classPending = true
+			if d == 0 then r = OTHER end
+		else
+			local inside = true
+			for i = 1, d do
+				if not (p[i] and p[i].key == nav[i].key) then
+					inside = false
+					break
+				end
+			end
+			if inside then r = p[d + 1] or rest end
+		end
+		if r then
+			local g = byKey[r.key]
+			if not g then
+				g = { key = r.key, label = r.label, order = r.order, items = {}, kids = r.children[1] ~= nil }
+				byKey[r.key] = g
+				groups[#groups + 1] = g
+			end
+			g.items[#g.items + 1] = t
+		end
+	end
+	table.sort(groups, function(a, b)
+		if a.order ~= b.order then return a.order < b.order end
+		return a.label < b.label
+	end)
+	v.groups[where] = groups
+	return groups
+end
+
+local function Highlight(f)
+	local hl = f:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	if HasAtlas("auctionhouse-ui-row-highlight") then
+		hl:SetAtlas("auctionhouse-ui-row-highlight")
+		hl:SetBlendMode("ADD")
+	else
+		hl:SetColorTexture(1, 1, 1, 0.08)
+	end
+end
+
+local BOX_ICON = {
+	g = "|TInterface\\MoneyFrame\\UI-GoldIcon:10:10:1:0|t",
+	s = "|TInterface\\MoneyFrame\\UI-SilverIcon:10:10:1:0|t",
+	c = "|TInterface\\MoneyFrame\\UI-CopperIcon:10:10:1:0|t",
+}
+-- The price on one line: "1g 45s 2c" with the coins.
+local function CoinText(c)
+	c = math.floor(c + 0.5)
+	local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+	local out = {}
+	if g > 0 then out[#out + 1] = g .. BOX_ICON.g end
+	if g > 0 or s > 0 then out[#out + 1] = s .. BOX_ICON.s end
+	out[#out + 1] = k .. BOX_ICON.c
+	return table.concat(out, " ")
+end
+
+local function Pooled(pool, i, make)
+	local f = pool[i]
+	if not f then
+		f = make()
+		pool[i] = f
+	end
+	return f
+end
+
+local function HideAll(pool)
+	for i = 1, #pool do
+		pool[i].itemID, pool[i].cat = nil, nil
+		pool[i]:Hide()
+	end
+end
+
+local Enter -- below: open a box
+
+-- A category box (user, 2026-12-13: "tiles like these, not accordions"): a
+-- frame with the category and its count on top, its first BOX_ITEMS items
+-- under it, two lines each: name and price move; price now, demand, supply
+-- move. "+N more" under them; a click anywhere opens it (Enter).
+local function NewBox()
+	local b = CreateFrame("Button", nil, win.list)
+	b:SetSize(BOX_W, BOX_H)
+	local bg = b:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(0, 0, 0, 0.35)
+	-- A thin edge, gold as the headings of the game's own panels.
+	local function Edge(p1, p2, w, h)
+		local e = b:CreateTexture(nil, "BORDER")
+		e:SetPoint(p1)
+		e:SetPoint(p2)
+		if w then e:SetWidth(w) else e:SetHeight(h) end
+		e:SetColorTexture(1, 0.82, 0, 0.3)
+	end
+	Edge("TOPLEFT", "TOPRIGHT", nil, 1)
+	Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
+	Edge("TOPLEFT", "BOTTOMLEFT", 1, nil)
+	Edge("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
+	local head = b:CreateTexture(nil, "BORDER")
+	head:SetPoint("TOPLEFT", 1, -1)
+	head:SetPoint("TOPRIGHT", -1, -1)
+	head:SetHeight(BOX_HEAD_H - 1)
+	head:SetColorTexture(1, 0.82, 0, 0.1)
+	Highlight(b)
+	b.count = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	b.count:SetPoint("TOPRIGHT", -6, -5)
+	b.count:SetJustifyH("RIGHT")
+	b.title = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	b.title:SetPoint("TOPLEFT", 6, -4)
+	b.title:SetPoint("RIGHT", b.count, "LEFT", -4, 0)
+	b.title:SetJustifyH("LEFT")
+	b.title:SetWordWrap(false)
+	b.more = b:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	b.more:SetPoint("BOTTOM", 0, 5)
+	local function Open(self)
+		local box = self.box or self
+		if box.cat then Enter(box.cat) end
+	end
+	b:SetScript("OnClick", Open)
+	b.lines = {}
+	local w = BOX_W - 8
+	for i = 1, BOX_ITEMS do
+		-- Its own button for the item's tooltip; a click opens the box too.
+		local l = CreateFrame("Button", nil, b)
+		l:SetSize(w, BOX_ITEM_H)
+		l:SetPoint("TOPLEFT", 4, -(BOX_HEAD_H + 2 + (i - 1) * (BOX_ITEM_H + 1)))
+		l.box = b
+		Highlight(l)
+		l.icon = l:CreateTexture(nil, "ARTWORK")
+		l.icon:SetSize(22, 22)
+		l.icon:SetPoint("LEFT", 2, 0)
+		local function Text(point, x, y, width, justify)
+			local s = l:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			s:SetPoint(point, l, point, x, y)
+			s:SetWidth(width)
+			s:SetJustifyH(justify)
+			s:SetWordWrap(false)
+			return s
+		end
+		local left = 28
+		l.name = Text("TOPLEFT", left, -1, w - left - 50, "LEFT")
+		l.change = Text("TOPRIGHT", -2, -1, 48, "RIGHT")
+		l.money = Text("BOTTOMLEFT", left, 1, 84, "LEFT")
+		l.verdict = Text("BOTTOMLEFT", left + 86, 1, 46, "LEFT")
+		l.supply = Text("BOTTOMRIGHT", -2, 1, w - left - 86 - 46 - 2, "RIGHT")
+		l:SetScript("OnEnter", function(self)
+			if not self.itemID then return end
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetHyperlink("item:" .. self.itemID)
+			GameTooltip:Show()
+		end)
+		l:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		l:SetScript("OnClick", Open)
+		b.lines[i] = l
+	end
+	return b
+end
+
+local function PlaceBox(b, c, x, y)
+	b.cat = c
+	b:ClearAllPoints()
+	b:SetPoint("TOPLEFT", win.list, "TOPLEFT", x, -y)
+	b.title:SetText(c.label)
+	b.count:SetText(#c.items)
+	for i, l in ipairs(b.lines) do
+		local t = c.items[i]
+		if t then
+			local name, _, icon = NameOf(t)
+			l.itemID = t.itemID
+			l.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+			l.name:SetText(name)
+			l.change:SetText(Colored(t.price, true))
+			l.money:SetText(CoinText(t.now))
+			-- "Demand" in the tab's colour: rising in Rising, falling in Falling.
+			l.verdict:SetText(t.verdict and ("|cff%sDemand|r"):format(Hex(t.dir == 1 and UP or DOWN)) or "")
+			l.supply:SetText(t.supply and Colored(t.supply, false) or "|cff808080-|r")
+			l:Show()
+		else
+			l.itemID = nil
+			l:Hide()
+		end
+	end
+	local more = #c.items - BOX_ITEMS
+	if c.kids then
+		b.more:SetText(more > 0 and ("+%d more: click for its categories"):format(more) or "Click for its categories")
+	else
+		b.more:SetText(more > 0 and ("+%d more: click for all"):format(more) or "")
+	end
+	b:Show()
+end
+
+-- The grid: BOX_COLS boxes a row, BOX_SHOWN rows in view; the scroll counts
+-- rows of boxes, ROW_H each on the bar. Only the boxes in view have frames.
+local function DrawGrid(cats)
+	local rows = math.ceil(#cats / BOX_COLS)
+	FauxScrollFrame_Update(win.scroll, rows, BOX_SHOWN, ROW_H)
+	local offset = math.min(FauxScrollFrame_GetOffset(win.scroll), math.max(0, rows - BOX_SHOWN))
+	local n = 0
+	for r = 0, BOX_SHOWN - 1 do
+		for k = 1, BOX_COLS do
+			local c = cats[(offset + r) * BOX_COLS + k]
+			if c then
+				n = n + 1
+				PlaceBox(Pooled(win.boxes, n, NewBox), c, (k - 1) * (BOX_W + BOX_GAP), r * (BOX_H + BOX_GAP))
+			end
+		end
+	end
+	for i = n + 1, #win.boxes do
+		win.boxes[i].cat = nil
+		win.boxes[i]:Hide()
+	end
+end
+
+local function DrawList(list)
 	FauxScrollFrame_Update(win.scroll, #list, ROWS, ROW_H)
 	local offset = FauxScrollFrame_GetOffset(win.scroll)
 	local stripes = HasAtlas("auctionhouse-rowstripe-1")
@@ -562,6 +1044,79 @@ function Refresh()
 			r:Hide()
 		end
 	end
+end
+
+local SUB_LIST = ("From Auctionator's full scans: the last %d scan days against up to %d before; price moves of %d%% or more. Click a column to sort."):format(
+	RECENT_DAYS, BASE_DAYS, PRICE_MOVE * 100)
+local SUB_GRID = ("Price moves of %d%% or more, by the auction house's categories. A box: its first %d in the order of the column clicked; under each name the price now, the demand, the supply move. Click a box to open it."):format(
+	PRICE_MOVE * 100, BOX_ITEMS)
+
+local function TabText(t, text)
+	t:SetText(text)
+	if PanelTemplates_TabResize then pcall(PanelTemplates_TabResize, t, 0) end
+end
+
+function Refresh()
+	if not (win and win:IsShown()) then return end
+	TabText(win.tabs[1], ("Rising (%d)"):format(#market.rising))
+	TabText(win.tabs[2], ("Falling (%d)"):format(#market.falling))
+	for _, h in ipairs(win.heads) do
+		if h.arrow then
+			h.arrow:SetShown(h.key == sortKey)
+			h.arrow:SetRotation(sortUp and 0 or math.pi)
+		end
+	end
+	-- The real counts (user, 2026-12-13: no "100 biggest" any more).
+	local foot = ("Only items worth %s or more with %d or more on sale; no cap: %d rising, %d falling."):format(
+		Short(LIST_MIN_PRICE), LIST_MIN_SUPPLY, #market.rising, #market.falling)
+	local v = View()
+	local cat, groups
+	if mode == "categories" then
+		groups = Groups()
+		if not groups[1] and nav[1] then
+			-- Nothing of that category in this tab, or after a scan: the top.
+			wipe(nav)
+			wipe(navOffsets)
+			drill = nil
+			groups = Groups()
+		end
+		if drill then
+			for _, g in ipairs(groups) do
+				if g.key == drill.key then cat = g end
+			end
+			if not cat then drill = nil end
+		end
+	end
+	-- Where in the categories: "Armor > Cloth".
+	local where = {}
+	for i, n in ipairs(nav) do where[i] = n.label end
+	if cat then where[#where + 1] = cat.label end
+	where = table.concat(where, " > ")
+	if cat then
+		HideAll(win.boxes)
+		DrawList(cat.items)
+		foot = ("%s: all %d %s items."):format(where, #cat.items, tab)
+	elseif mode == "categories" then
+		HideAll(win.rows)
+		DrawGrid(groups)
+		if nav[1] then
+			local n = 0
+			for _, g in ipairs(groups) do n = n + #g.items end
+			foot = ("%s: %d %s items in %d categories."):format(where, n, tab, #groups)
+		end
+	else
+		HideAll(win.boxes)
+		DrawList(v.list)
+	end
+	win.foot:SetText(foot)
+	local up = mode == "categories" and (cat or nav[1])
+	win.back:SetShown(up and true or false)
+	if up then
+		-- Back one step: to the category above, or the top.
+		local to = cat and nav[#nav] or (not cat and nav[#nav - 1])
+		win.back:SetText(to and ("Back to %s"):format(to.label) or "Back to categories")
+	end
+	win.sub:SetText(mode == "categories" and not cat and SUB_GRID or SUB_LIST)
 	local list0 = market[tab] or {}
 	if not DB() then
 		win.empty:SetText("Auctionator is not on: the market comes from its scans.")
@@ -581,6 +1136,7 @@ end
 
 local function SelectTab(i)
 	tab = i == 1 and "rising" or "falling"
+	view.dirty = true
 	if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, win, i) end
 	FauxScrollFrame_SetOffset(win.scroll, 0)
 	win.scroll:SetVerticalScroll(0)
@@ -613,9 +1169,54 @@ local function Header(col)
 			sortKey = self.key
 			sortUp = self.key == "name" or self.key == "verdict"
 		end
+		view.dirty = true
 		Refresh()
 	end)
 	return h
+end
+
+-- List or Categories (user, 2026-12-13), kept for the character.
+local function SelectMode(i)
+	mode = i == 2 and "categories" or "list"
+	drill = nil
+	wipe(nav)
+	wipe(navOffsets)
+	if type(AuctionHouseAssistantDB) == "table" then AuctionHouseAssistantDB.marketMode = mode end
+	if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, win.modes, i) end
+	FauxScrollFrame_SetOffset(win.scroll, 0)
+	win.scroll:SetVerticalScroll(0)
+	Refresh()
+end
+
+-- A box opened: into its subcategories, or, with none, all of it as the
+-- list. The grid's scroll kept to come back to.
+function Enter(g)
+	navOffsets[#nav + 1] = FauxScrollFrame_GetOffset(win.scroll)
+	if g.kids then
+		nav[#nav + 1] = { key = g.key, label = g.label }
+	else
+		drill = { key = g.key, label = g.label }
+	end
+	FauxScrollFrame_SetOffset(win.scroll, 0)
+	win.scroll:SetVerticalScroll(0)
+	Refresh()
+end
+
+-- One step back: from the list to its grid, or from a grid to the one above,
+-- where it was.
+local function Back()
+	if drill then
+		drill = nil
+	else
+		nav[#nav] = nil
+	end
+	local offset = navOffsets[#nav + 1] or 0
+	navOffsets[#nav + 1] = nil
+	FauxScrollFrame_SetOffset(win.scroll, offset)
+	Refresh()
+	-- The bar to where the grid is.
+	local bar = win.scroll.ScrollBar or _G[win.scroll:GetName() .. "ScrollBar"]
+	if bar then bar:SetValue(FauxScrollFrame_GetOffset(win.scroll) * ROW_H) end
 end
 
 local function Window()
@@ -651,13 +1252,12 @@ local function Window()
 	elseif win.portrait and SetPortraitToTexture then
 		pcall(SetPortraitToTexture, win.portrait, "Interface\\Icons\\INV_Misc_Coin_01")
 	end
-	local sub = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	sub:SetPoint("TOPLEFT", 66, -32)
-	sub:SetWidth(W - 78)
-	sub:SetJustifyH("LEFT")
-	sub:SetTextColor(0.75, 0.75, 0.75)
-	sub:SetText(("From Auctionator's full scans: the last %d scan days against up to %d before; price moves of %d%% or more. Click a column to sort."):format(
-		RECENT_DAYS, BASE_DAYS, PRICE_MOVE * 100))
+	win.sub = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	win.sub:SetPoint("TOPLEFT", 66, -32)
+	win.sub:SetWidth(W - 78)
+	win.sub:SetJustifyH("LEFT")
+	win.sub:SetTextColor(0.75, 0.75, 0.75)
+	win.sub:SetText(SUB_LIST)
 	-- The list: an inset on the frame's own background, as the auction
 	-- house's list (user, 2026-12-08: marble was the wrong colour).
 	local inset
@@ -688,15 +1288,33 @@ local function Window()
 	win.scroll:SetScript("OnVerticalScroll", function(self, offset)
 		FauxScrollFrame_OnVerticalScroll(self, offset, ROW_H, Refresh)
 	end)
+	-- In the grid a row of boxes is ROW_H on the bar: the wheel moves one
+	-- row; the list (and a category's list) keeps the game's step.
+	local wheel = win.scroll:GetScript("OnMouseWheel")
+	win.scroll:SetScript("OnMouseWheel", function(self, delta)
+		if mode ~= "categories" or drill then
+			if wheel then wheel(self, delta) end
+			return
+		end
+		local bar = self.ScrollBar or _G[self:GetName() .. "ScrollBar"]
+		if bar then bar:SetValue(bar:GetValue() - delta * ROW_H) end
+	end)
 	win.rows = {}
 	for i = 1, ROWS do win.rows[i] = NewRow(i) end
+	win.boxes = {} -- made as they come into view
 	win.empty = inset:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	win.empty:SetPoint("TOP", win.list, "TOP", 0, -45)
 	win.empty:SetWidth(LIST_W - 90)
-	local foot = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	foot:SetPoint("BOTTOMLEFT", 12, 9)
-	foot:SetText(("Only items worth %s or more with %d or more on sale; the %d biggest moves each way."):format(
-		Short(LIST_MIN_PRICE), LIST_MIN_SUPPLY, LIST_MAX))
+	-- Its text, with the counts, set in Refresh.
+	win.foot = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	win.foot:SetPoint("BOTTOMLEFT", 12, 9)
+	-- One step back in the categories (the Categories tab: to the top).
+	win.back = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+	win.back:SetSize(190, 20)
+	win.back:SetPoint("BOTTOMRIGHT", -10, 4)
+	win.back:SetText("Back to categories")
+	win.back:SetScript("OnClick", Back)
+	win.back:Hide()
 	-- Rising and Falling: tabs under the window, as the auction house's.
 	win.tabs = {}
 	for i, text in ipairs({ "Rising", "Falling" }) do
@@ -718,6 +1336,30 @@ local function Window()
 	win.Tabs = win.tabs
 	if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, win, 2) end
 	if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, win, 1) end
+	-- List and Categories: tabs under the window on the right (user,
+	-- 2026-12-13), on a holder of their own so they are not counted among
+	-- Rising and Falling.
+	local db = AuctionHouseAssistantDB
+	mode = type(db) == "table" and db.marketMode == "categories" and "categories" or "list"
+	win.modes = CreateFrame("Frame", "JDAAMarketFrameModes", win)
+	win.modes:SetSize(1, 1)
+	win.modes:SetPoint("BOTTOMRIGHT")
+	win.modes.Tabs = {}
+	for i, text in ipairs({ "List", "Categories" }) do
+		local okT, t = pcall(CreateFrame, "Button", "JDAAMarketFrameModesTab" .. i, win.modes, "PanelTabButtonTemplate")
+		if not (okT and t) then
+			t = CreateFrame("Button", "JDAAMarketFrameModesTab" .. i, win.modes, "UIPanelButtonTemplate")
+			t:SetSize(100, 22)
+		end
+		t:SetID(i)
+		TabText(t, text)
+		t:SetScript("OnClick", function(self) SelectMode(self:GetID()) end)
+		win.modes.Tabs[i] = t
+	end
+	win.modes.Tabs[2]:SetPoint("TOPRIGHT", win, "BOTTOMRIGHT", -20, 2)
+	win.modes.Tabs[1]:SetPoint("RIGHT", win.modes.Tabs[2], "LEFT", -3, 0)
+	if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, win.modes, 2) end
+	if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, win.modes, mode == "categories" and 2 or 1) end
 	win:SetScript("OnShow", Refresh)
 	win:Hide()
 	return win
@@ -789,6 +1431,9 @@ local namesDue = false
 ev:SetScript("OnEvent", function(_, event, name)
 	if event == "ADDON_LOADED" then
 		if name == "Blizzard_AuctionHouseUI" then
+			-- Its categories now there: the boxes by them.
+			view.dirty = true
+			if Refresh then Refresh() end
 			local ok, err = pcall(AddButton)
 			if not ok then Report("Market button", err) end
 		end
@@ -800,6 +1445,9 @@ ev:SetScript("OnEvent", function(_, event, name)
 			namesDue = true
 			C_Timer.After(0.3, function()
 				namesDue = false
+				-- The order by name, or an item still under Other, may change
+				-- with the names in.
+				if sortKey == "name" or (mode == "categories" and view.classPending) then view.dirty = true end
 				Refresh()
 			end)
 		end

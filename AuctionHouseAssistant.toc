@@ -15,4 +15,5 @@ Look.lua
 MinimapButton.lua
 AuctionSell.lua
 Market.lua
+Tooltip.lua
 Options.lua
