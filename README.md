@@ -38,10 +38,10 @@ or item level, so the price can come from a different item.
 - **A price panel** beside the window: how many are on sale, the lowest
   price and the median. Dumps, the few auctions far under the rest, are in
   red and don't count as the lowest.
-- **Price put in.** Under the panel, three prices: a step under the median,
-  the lowest, and a step under the lowest. Click one's button to put it in,
-  or pick one to have it go in by itself (a step under the median by
-  default). Posting is still your own click on Create Auction.
+- **Price put in.** Under the panel, four prices: a step under the lowest,
+  the lowest, a step under the median, and the median. Click one's button to
+  put it in, or pick one to have it go in by itself (a step under the median
+  by default). Posting is still your own click on Create Auction.
 - **Your markup.** Right under it, your price against the lowest, in red
   when you're leaving money on the table.
 - **Price history.** Every time you look at an item, its count, lowest and

@@ -420,13 +420,15 @@ local function ItemIDOf(owner)
 end
 -- Which price is put in (user, 2026-12-09): one step under the median (as
 -- before), the lowest, or one step under the lowest (as the Min button: the
--- lowest itself when it is yours). For the whole account:
+-- lowest itself when it is yours); and the median itself (user, 2026-12-15).
+-- Listed from the cheapest up. For the whole account:
 -- AuctionHouseAssistantGlobal.ahPriceMode. Chosen with the radio buttons under the
 -- panel.
 local MODES = {
-	{ "median", "Median, a step under" },
-	{ "low", "Lowest" },
 	{ "underLow", "Lowest, a step under" },
+	{ "low", "Lowest" },
+	{ "median", "Median, a step under" },
+	{ "atMedian", "Median" },
 }
 local function PriceMode()
 	local m = type(AuctionHouseAssistantGlobal) == "table" and AuctionHouseAssistantGlobal.ahPriceMode
@@ -443,6 +445,12 @@ local function ModePrice(mode, median, low, lowOwn)
 	if mode == "underLow" then
 		if not (low and low > 0) then return nil end
 		return lowOwn and low or Under(low)
+	end
+	if mode == "atMedian" then
+		if not (median and median > 0) then return nil end
+		-- whole silver where the auction house takes no copper
+		local v = median - median % Step()
+		return v > 0 and v or median
 	end
 	return median and median > 0 and Under(median) or nil
 end
