@@ -12,6 +12,7 @@
 Guard.lua
 Errors.lua
 Look.lua
+Move.lua
 MinimapButton.lua
 AuctionSell.lua
 Market.lua

@@ -1,6 +1,6 @@
--- Item tooltips: nothing of ours (user, 2026-12-12: the price table was laid
--- out after Miruz0's Auction assistant; "remove the whole block"). The price
--- in tooltips is Auctionator's again.
+-- Item tooltips: no block of ours (user, 2026-12-12: the price table was laid
+-- out after Miruz0's Auction assistant; "remove the whole block"). The
+-- "Auction" line Auctionator draws shows our price (user, 2026-12-21).
 local _, ns = ...
 if ns.off then return end -- the old addon is on (Guard.lua)
 
@@ -26,9 +26,42 @@ local function RestoreAuctionator()
 	end
 end
 
+-- Auctionator's "Auction" line: our price instead of its scan's (user,
+-- 2026-12-21: "our median minus one copper from the last scan", no other
+-- prices), AuctionHouseAssistant_Price; none: no line. Its mean and age of
+-- that price go too. Its Vendor line stays.
+local function OurAuctionLine()
+	local T = Auctionator and Auctionator.Tooltip
+	if not (T and T.ShowTipWithPricingDBKey and T.AddAuctionTip) or T.ahaPrice then return end
+	T.ahaPrice = true
+	local link, count
+	local show = T.ShowTipWithPricingDBKey
+	T.ShowTipWithPricingDBKey = function(tip, keys, itemLink, itemCount, ...)
+		link, count = itemLink, itemCount
+		local ok, err = pcall(show, tip, keys, itemLink, itemCount, ...)
+		link, count = nil, nil
+		if not ok then error(err, 0) end
+	end
+	T.AddAuctionTip = function(tip, _, countString, cannotAuction)
+		if cannotAuction or not (link and AuctionHouseAssistant_Price) then return end
+		local ok, one = pcall(AuctionHouseAssistant_Price, nil, link)
+		if not (ok and type(one) == "number") then return end
+		countString = countString or ""
+		local price = one * ((countString ~= "" and count) or 1)
+		local money = Auctionator.Utilities and Auctionator.Utilities.CreatePaddedMoneyString
+		tip:AddDoubleLine((Auctionator.Locales and Auctionator.Locales.Apply and Auctionator.Locales.Apply("AUCTION")
+			or "Auction") .. countString,
+			WHITE_FONT_COLOR:WrapTextInColorCode(money and money(price) or GetMoneyString(price)))
+	end
+	if T.AddAuctionMeanTip then T.AddAuctionMeanTip = function() end end
+	if T.AddAuctionAgeTip then T.AddAuctionAgeTip = function() end end
+end
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function()
 	local ok, err = pcall(RestoreAuctionator)
 	if not ok then Report("Auctionator tooltips", err) end
+	ok, err = pcall(OurAuctionLine)
+	if not ok then Report("Auction tooltip line", err) end
 end)

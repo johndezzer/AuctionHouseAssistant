@@ -38,15 +38,17 @@ or item level, so the price can come from a different item.
 - **A price panel** beside the window: how many are on sale, the lowest
   price and the median. Dumps, the few auctions far under the rest, are in
   red and don't count as the lowest.
-- **Your price against the market.** Your price is set against the lowest,
-  in red when you're leaving money on the table.
-- **Min and Median buttons** put in one copper under the lowest or under
-  the median. Posting is still your own click on Create Auction.
-- **Which price goes in by itself.** Under the panel, pick one: a step under
-  the median (the default), the lowest, or a step under the lowest.
+- **Price put in.** Under the panel, three prices: a step under the median,
+  the lowest, and a step under the lowest. Click one's button to put it in,
+  or pick one to have it go in by itself (a step under the median by
+  default). Posting is still your own click on Create Auction.
+- **Your markup.** Right under it, your price against the lowest, in red
+  when you're leaving money on the table.
 - **Price history.** Every time you look at an item, its count, lowest and
-  median are kept, and drawn as a chart beside the panel, so you can see
-  where the price has been.
+  median are kept, and drawn as a chart, so you can see where the price has
+  been. The auction house moves to the left edge to make room for it: the
+  chart goes beside the panel, or under the window when the screen is too
+  narrow or your bags are in the way.
 
 ### Which prices are moving
 

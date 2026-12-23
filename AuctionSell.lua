@@ -132,7 +132,9 @@ end
 -- Rows: a gold heading, or a name on the left and its sum on the right.
 -- Sums in three columns, gold, silver, copper, each number right-aligned in
 -- its own, so the coins stand one under another as in the game's list.
-local PANEL_W, PAD, ROW_GAP, GROUP_GAP = 220, 10, 4, 10
+-- 250 (user, 2026-12-21): "Median, a step under" and its price button fit
+-- side by side in "Price put in".
+local PANEL_W, PAD, ROW_GAP, GROUP_GAP = 250, 10, 4, 10
 local COL_C, COL_S, COL_G = 34, 38, 56 -- column widths, copper on the right
 local NUM_FONT = _G.Number13FontWhite and "Number13FontWhite" or "GameFontHighlight"
 local FONTS = {
@@ -140,6 +142,10 @@ local FONTS = {
 	g = NUM_FONT, s = NUM_FONT, c = NUM_FONT,
 }
 local panel
+local hist -- the price history beside it (HistPanel)
+-- Its X clicked: no history until Sell is left and opened again (user,
+-- 2026-12-20).
+local histClosed = false
 
 -- The look of the auction house's lists (user, 2026-12-08: not black, not
 -- marble, the colour exactly): Look.lua, with the rock read off the auction
@@ -153,22 +159,50 @@ end
 -- house's (user, 2026-12-08), its content in an inset as the game's lists:
 -- p.shell is shown and hidden, p stays shown inside it.
 local SHELL_GAP = -5 -- frames edge to edge (user, 2026-12-08): measured, 14 left ~19 of empty space
-local function Shell(p, anchor, width, title)
+-- One group only (stacks; gear with only exact ones or only other variants):
+-- both panels half as tall (user, 2026-12-08: the lower half stood empty).
+local half = false
+-- Half: the panel only as tall as its rows (user, 2026-12-20: the empty
+-- space under them); ShowPanel sets it. The history keeps half the window.
+local fitH
+local modeBox -- "Price put in", under the panel (ModeBox)
+local markupBox -- "Your markup", under that (MarkupBox)
+
+local SetHalf, PanelHeight, HistHeight, ArrangeHist -- below
+-- key: where Move.lua keeps its place once it is dragged loose.
+local function Shell(p, anchor, width, title, key)
 	local a = anchor.shell or anchor -- the window, or the frame on its right
 	local shell = ns.AHShell(a, title, Rock())
 	-- As tall as the auction house window (user, 2026-12-08).
-	shell:SetPoint("TOPLEFT", a, "TOPRIGHT", SHELL_GAP, 0)
-	shell:SetPoint("BOTTOMLEFT", a, "BOTTOMRIGHT", SHELL_GAP, 0)
+	-- Beside the window: as tall as it. The history: where ArrangeHist
+	-- finds room for it.
+	local function Attach()
+		if a == AuctionHouseFrame then
+			shell:ClearAllPoints()
+			shell:SetPoint("TOPLEFT", a, "TOPRIGHT", SHELL_GAP, 0)
+			shell:SetHeight(PanelHeight())
+		else
+			ArrangeHist()
+		end
+	end
+	shell.attach = Attach
+	Attach()
 	shell:SetWidth(width + ns.SHELL_L + ns.SHELL_R)
 	p:SetParent(shell)
 	ns.AHInset(p, shell, Rock())
 	p.shell = shell
 	shell:Hide()
+	if ns.MoveShell then
+		local ok, err = pcall(ns.MoveShell, shell, key,
+			function()
+				Attach()
+				if p == panel then SetHalf(half) end
+			end,
+			function() return a == AuctionHouseFrame and PanelHeight() or HistHeight() end,
+			key == "history")
+		if not ok then Report("Panel dragging", err) end
+	end
 end
-
--- One group only (stacks; gear with only exact ones or only other variants):
--- both panels half as tall (user, 2026-12-08: the lower half stood empty).
-local half = false
 
 -- The inset's height: the window's (or half of it) less the frame's title
 -- bar and bottom.
@@ -181,24 +215,163 @@ end
 local function Panel()
 	if panel then return panel end
 	panel = CreateFrame("Frame", nil, AuctionHouseFrame)
-	Shell(panel, AuctionHouseFrame, PANEL_W, "On sale now")
+	Shell(panel, AuctionHouseFrame, PANEL_W, "On sale now", "sale")
 	panel.pools = { head = {}, label = {}, value = {}, g = {}, s = {}, c = {} }
-	panel.buttons = {}
 	return panel
+end
+
+-- The panel's frame: as tall as the window, or half.
+function PanelHeight()
+	local total = AuctionHouseFrame and AuctionHouseFrame:GetHeight() or 0
+	return fitH or (half and math.floor(total / 2) or total)
+end
+
+-- The history's frame: as tall as the window, or half.
+function HistHeight()
+	local total = AuctionHouseFrame and AuctionHouseFrame:GetHeight() or 0
+	return half and math.floor(total / 2) or total
 end
 
 -- Full height or half: the panel's frame from the window's top down; the
 -- history beside it follows (its frame hangs on this one's top and bottom).
-local function SetHalf(h)
+-- Dragged loose (Move.lua): where it is, only its height set; the history,
+-- loose too, as tall as it.
+function SetHalf(h)
 	half = h and true or false
 	local s = Panel().shell
-	s:ClearAllPoints()
-	s:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", SHELL_GAP, 0)
-	if half then
-		s:SetHeight(math.floor((AuctionHouseFrame:GetHeight() or 0) / 2))
+	if s.loose then
+		s:SetHeight(PanelHeight())
 	else
-		s:SetPoint("BOTTOMLEFT", AuctionHouseFrame, "BOTTOMRIGHT", SHELL_GAP, 0)
+		s:ClearAllPoints()
+		s:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", SHELL_GAP, 0)
+		s:SetHeight(PanelHeight())
 	end
+	if hist then
+		local hs = hist.shell
+		if not hs.loose and hs.attach then hs.attach() else hs:SetHeight(HistHeight()) end
+	end
+end
+
+-- Where the price history goes (user, 2026-12-20: three frames did not fit
+-- on the screen, "On sale now" over the history). The auction house window
+-- moves to the left edge of the screen, at the height it stands, and the
+-- history goes:
+--  * beside "On sale now", when it fits there: on the screen, clear of the
+--    open bags;
+--  * else under the window, below its tabs, at its left;
+--  * no room there either: the window up to the top left corner, the
+--    history under it.
+-- The history gone: the window back where it was (Move.lua, ns.AHAuto).
+-- Dragged loose, or the window dragged: each left where it is put.
+local HIST_UNDER_GAP = 2 -- under the tabs
+local homeTop -- the window's top when the history came, kept while it shows
+
+-- A frame's left, right, top, bottom in the units of a frame of effective
+-- scale k.
+local function Rect(fr, k)
+	local l, r, t, b = fr:GetLeft(), fr:GetRight(), fr:GetTop(), fr:GetBottom()
+	if not (l and r and t and b) then return nil end
+	k = fr:GetEffectiveScale() / k
+	return { l * k, r * k, t * k, b * k }
+end
+
+local function Bags(k)
+	local out = {}
+	local function Add(fr)
+		if fr and fr.IsShown and fr:IsShown() then
+			local q = Rect(fr, k)
+			if q then out[#out + 1] = q end
+		end
+	end
+	Add(_G.ContainerFrameCombinedBags)
+	for i = 1, (NUM_CONTAINER_FRAMES or 13) do Add(_G["ContainerFrame" .. i]) end
+	return out
+end
+
+local function Clear(l, r, t, b, rects)
+	for _, q in ipairs(rects) do
+		if l < q[2] and r > q[1] and t > q[4] and b < q[3] then return false end
+	end
+	return true
+end
+
+-- How far the window's tabs hang under it (the game's, Auctionator's...).
+local function TabsDrop(f)
+	local fb = f:GetBottom()
+	if not fb then return 0 end
+	local low, ours = fb, {}
+	if panel then ours[panel.shell] = true end
+	if hist then ours[hist.shell] = true end
+	if modeBox then ours[modeBox] = true end
+	for _, c in ipairs({ f:GetChildren() }) do
+		if not ours[c] and not (c.IsForbidden and c:IsForbidden()) and c:IsShown() then
+			local t, b = c:GetTop(), c:GetBottom()
+			if t and b and t <= fb + 12 and t > fb - 60 and b < low then low = b end
+		end
+	end
+	return fb - low
+end
+
+function ArrangeHist()
+	local hs = hist and hist.shell
+	local f = AuctionHouseFrame
+	local s = panel and panel.shell
+	if not (hs and f and s) then return end
+	hs:SetHeight(HistHeight())
+	if hs.loose then return end
+	local function Beside()
+		hs:ClearAllPoints()
+		hs:SetPoint("TOPLEFT", s, "TOPRIGHT", SHELL_GAP, 0)
+	end
+	if not hs:IsVisible() then Beside() return end
+	local fl, ft, fh = f:GetLeft(), f:GetTop(), f:GetHeight()
+	local sl, st = s:GetLeft(), s:GetTop()
+	if not (fl and ft and sl and st) then Beside() return end
+	local fes = f:GetEffectiveScale()
+	local ues = UIParent:GetEffectiveScale()
+	local W, H = UIParent:GetWidth() * ues / fes, UIParent:GetHeight() * ues / fes
+	local bags = Bags(fes)
+	local hw, hh = hs:GetWidth(), HistHeight()
+	-- The window moved by us, or where it is (dragged since it opened).
+	local free = ns.AHAuto and not (ns.AHDragged and ns.AHDragged())
+	homeTop = homeTop or ft
+	local left, top = 0, homeTop
+	if not free then left, top = fl, ft end
+	local function Move()
+		if free then ns.AHAuto(left, top) end
+	end
+	-- Beside "On sale now" ("On sale now" goes with the window unless loose).
+	if not s.loose then sl, st = sl + left - fl, st + top - ft end
+	-- First under the column, below "Your markup" (user, 2026-12-21: "put
+	-- it here"), its left edge on the column's.
+	local low = s
+	for _, b in ipairs({ modeBox, markupBox }) do
+		if b and b:IsShown() then low = b end
+	end
+	local lb = low:GetBottom()
+	if lb then
+		local ut = lb + 2 + (s.loose and 0 or (top - ft))
+		if sl + hw <= W and ut - hh >= 0 and Clear(sl, sl + hw, ut, ut - hh, bags) then
+			Move()
+			hs:ClearAllPoints()
+			hs:SetPoint("TOPLEFT", low, "BOTTOMLEFT", 0, 2)
+			return
+		end
+	end
+	-- Else beside it.
+	local l = sl + s:GetWidth() + SHELL_GAP
+	if l + hw <= W and Clear(l, l + hw, st, st - hh, bags) then
+		Move()
+		Beside()
+		return
+	end
+	-- Under the window, below its tabs.
+	local drop = TabsDrop(f) + HIST_UNDER_GAP
+	local ht = top - fh - drop
+	if free and (ht - hh < 0 or not Clear(left, left + hw, ht, ht - hh, bags)) then top = H end
+	Move()
+	hs:ClearAllPoints()
+	hs:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, -drop)
 end
 
 local function Take(p, kind, used)
@@ -263,67 +436,83 @@ local function PriceMode()
 	return "median"
 end
 
--- low: the lowest that is not a dump (as the panel's "Lowest"); lowOwn: it
--- is yours. Without a lowest: by the median.
+-- What a mode puts in. low: the lowest that is not a dump (as the panel's
+-- "Lowest"); lowOwn: it is yours (then not undercut). Nil: no such price.
+local function ModePrice(mode, median, low, lowOwn)
+	if mode == "low" then return low and low > 0 and low or nil end
+	if mode == "underLow" then
+		if not (low and low > 0) then return nil end
+		return lowOwn and low or Under(low)
+	end
+	return median and median > 0 and Under(median) or nil
+end
+
+-- Without a lowest: by the median.
 local function AutoPrice(owner, full, itemID, median, low, lowOwn)
 	if auto[owner] or not (full and itemID and median and median > 0) then return end
 	-- Results of the item in the frame, not of the one before it.
 	if ItemIDOf(owner) ~= itemID then return end
 	auto[owner] = true
-	local mode, v = PriceMode(), nil
-	if low and low > 0 and mode == "low" then
-		v = low
-	elseif low and low > 0 and mode == "underLow" then
-		v = lowOwn and low or Under(low)
-	else
-		v = Under(median)
-	end
+	local v = ModePrice(PriceMode(), median, low, lowOwn) or Under(median)
 	if owner.PriceInput:GetAmount() ~= v then SetPrice(owner, v) end
 end
 
--- A button holds the sum only, its coins in the same three columns as the
--- rows above it, so they stand one under another; its name ("Min") is a
--- label on the left like the rows' (user, 2026-12-07).
--- As wide as its coins (user, 2026-12-07): the gold column only when a
--- price has gold; both buttons the same width.
+-- The price buttons in "Price put in" (ModeBox).
 local BTN_H, BTN_INSET = 22, 6
-local function PanelButton(p, i)
-	local b = p.buttons[i]
-	if b then return b end
-	b = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
-	b:SetHeight(BTN_H)
-	b:SetText("")
-	-- The button's right edge sits BTN_INSET right of the copper column, so
-	-- the coins inside it line up with the rows' coins.
-	local function Col(w, right)
-		local s = b:CreateFontString(nil, "OVERLAY", NUM_FONT)
-		s:SetWidth(w)
-		s:SetJustifyH("RIGHT")
-		s:SetPoint("RIGHT", b, "RIGHT", right, 0)
-		return s
-	end
-	b.c = Col(COL_C, -BTN_INSET)
-	b.s = Col(COL_S, -BTN_INSET - COL_C)
-	b.g = Col(COL_G, -BTN_INSET - COL_C - COL_S)
-	b:SetScript("OnClick", function(self)
-		local ok, err = pcall(SetPrice, p.owner, self.price)
-		if not ok then Report("AuctionSell price", err) end
-	end)
-	p.buttons[i] = b
-	return b
-end
 
--- entries: { head = text } | { label = text, money = copper }
---        | { label = text, value = text } | { button = "Min", price = copper }
+-- entries: { head = text, count = text } | { label = text, money = copper }
+--        | { label = text, value = text } | { line = true }
 --        | { gap = true } (between groups) | { gap = pixels }
---        | { section = i }: group i starts level with its chart;
+--        | { section = i }: group i, under the one before, a line between;
 --        a row may carry color = { r, g, b }.
 -- entries.layout: Layout()'s answer, the same the chart beside goes by.
 -- Every button in the panel is as wide as the widest needs.
 -- Shows the panel for the Sell frame "owner"; no entries: hidden.
 local Divider -- below, with the history
-local SPREAD_MAX = 12 -- most pixels added between two rows
-local SPREAD_MARGIN = 8 -- kept clear above the line under a group
+
+-- How wide a coin icon is in a sum's font (the sums' digits end that far
+-- short of the column's right edge).
+local function CoinW(str)
+	local m = str.coinM
+	if not m then
+		m = str:GetParent():CreateFontString(nil, "OVERLAY")
+		m:Hide()
+		str.coinM = m
+	end
+	local font, size, flags = str:GetFont()
+	if font then m:SetFont(font, size, flags) end
+	m:SetText(ICON.c)
+	return m:GetStringWidth()
+end
+
+-- A thin upright line between the names and the sums of each group, halfway
+-- between the widest name and the leftmost sum; down from the heading when
+-- the heading's name is clear of it, else from the row under it.
+local function Columns(p, blocks, labelW, valueL)
+	p.vlines = p.vlines or {}
+	local n = 0
+	if valueL and labelW > 0 then
+		local x = math.floor((PAD + labelW + valueL) / 2 + 0.5)
+		for _, b in ipairs(blocks) do
+			if b.bottom and b.bottom < b.body then
+				n = n + 1
+				local t = p.vlines[n]
+				if not t then
+					t = p:CreateTexture(nil, "ARTWORK")
+					t:SetColorTexture(1, 0.82, 0, 0.25)
+					t:SetWidth(1)
+					p.vlines[n] = t
+				end
+				local top = (PAD + b.headW + 4 < x) and b.top or b.body
+				t:ClearAllPoints()
+				t:SetPoint("TOPLEFT", p, "TOPLEFT", x, top)
+				t:SetPoint("BOTTOMLEFT", p, "TOPLEFT", x, b.bottom + ROW_GAP)
+				t:Show()
+			end
+		end
+	end
+	for i = n + 1, #p.vlines do p.vlines[i]:Hide() end
+end
 local function ShowPanel(owner, entries)
 	local p = Panel()
 	if not (owner and owner:IsShown() and entries and #entries > 0) then
@@ -331,22 +520,33 @@ local function ShowPanel(owner, entries)
 		return
 	end
 	p.owner = owner
-	local width = COL_S + COL_C + 2 * BTN_INSET
-	for _, e in ipairs(entries) do
-		if e.button and e.price >= 10000 then width = width + COL_G break end
-	end
 	local layout = entries.layout
-	local used, nButtons, y, section, sec
+	local used, y, section, sec, lines
+	-- The columns (user, 2026-12-20: a line between names and sums): per
+	-- heading a block { top, headW, body, bottom }; the widest name and the
+	-- leftmost sum, from the panel's left.
+	local blocks, cur, labelW, valueL
+	local W = p:GetWidth() or PANEL_W
+	if W <= 0 then W = PANEL_W end
+	local function Sum(str, right)
+		local l = W + right - str:GetStringWidth()
+		if not valueL or l < valueL then valueL = l end
+	end
 	-- extra: per section, pixels added between its rows.
 	local function Lay(extra)
 		used = { head = 0, label = 0, value = 0, g = 0, s = 0, c = 0 }
-		nButtons, y, section, sec = 0, -PAD, 0, {}
+		y, section, sec, lines = -PAD, 0, {}, {}
+		blocks, cur, labelW, valueL = {}, nil, 0, nil
 		for _, e in ipairs(entries) do
 			if e.section then
-				-- Down to its chart's heading; if the group above runs past it,
-				-- just a gap.
-				local top = layout and layout.tops[e.section]
-				if top and y > top then y = top else y = y - GROUP_GAP end
+				-- One group under another, a line between (user, 2026-12-21:
+				-- level with its chart left empty space; the chart is
+				-- often under the window now).
+				if e.section > 1 then
+					lines[#lines + 1] = y - GROUP_GAP / 2
+					cur = nil
+				end
+				y = y - (e.section > 1 and GROUP_GAP or 0)
 				section = e.section
 				sec[section] = { rows = 0 }
 			elseif e.gap then
@@ -361,29 +561,43 @@ local function ShowPanel(owner, entries)
 				end
 			end
 			if e.section or e.gap then
-				-- done above
-			elseif e.button then
-				nButtons = nButtons + 1
-				local btn = PanelButton(p, nButtons)
-				btn:ClearAllPoints()
-				btn:SetPoint("TOPRIGHT", -PAD + BTN_INSET, y)
-				btn:SetWidth(width)
-				local g, s, c = CoinParts(e.price)
-				btn.g:SetText(g or "")
-				btn.s:SetText(s or "")
-				btn.c:SetText(c)
-				btn.price = e.price
-				btn:Show()
-				local l = Take(p, "label", used)
-				l:SetPoint("LEFT", p, "TOPLEFT", PAD, y - BTN_H / 2)
-				l:SetText(e.button)
-				l:SetTextColor(1, 1, 1)
-				y = y - BTN_H - ROW_GAP
+				cur = nil
+			elseif e.line then
+				-- a thin line between two rows
+				cur = nil
+				lines[#lines + 1] = y - 1
+				y = y - 2 - ROW_GAP
 			elseif e.head then
 				local s = Take(p, "head", used)
+				s:SetJustifyH("LEFT")
 				s:SetPoint("TOPLEFT", PAD, y)
 				s:SetText(e.head)
-				y = y - s:GetStringHeight() - ROW_GAP
+				local h = s:GetStringHeight()
+				-- How many: "x14", the number over the copper coins, the x
+				-- over the copper sums' digits (user, 2026-12-20).
+				if e.count then
+					local n = Take(p, "value", used)
+					n:SetFontObject(NUM_FONT) -- as the copper sums' digits
+					n:SetText(e.count)
+					n:SetTextColor(1, 0.82, 0)
+					local right = -PAD
+					n:SetPoint("TOPRIGHT", right, y)
+					local x = Take(p, "value", used)
+					x:SetFontObject(NUM_FONT)
+					x:SetText("00") -- two copper digits wide
+					local digits = x:GetStringWidth()
+					x:SetText("x")
+					x:SetTextColor(1, 0.82, 0)
+					local xr = -PAD - CoinW(x) - (digits - x:GetStringWidth()) / 2
+					xr = math.min(xr, right - n:GetStringWidth() - 3)
+					x:SetPoint("TOPRIGHT", xr, y)
+					Sum(x, xr)
+					h = math.max(h, n:GetStringHeight())
+				end
+				blocks[#blocks + 1] = { top = y, headW = s:GetStringWidth() }
+				cur = blocks[#blocks]
+				y = y - h - ROW_GAP
+				cur.body = y
 			else
 				local r, g, b = 1, 1, 1
 				if e.color then r, g, b = e.color[1], e.color[2], e.color[3] end
@@ -391,6 +605,7 @@ local function ShowPanel(owner, entries)
 				l:SetPoint("TOPLEFT", PAD, y)
 				l:SetText(e.label)
 				l:SetTextColor(r, g, b)
+				labelW = math.max(labelW, l:GetStringWidth())
 				local h = l:GetStringHeight()
 				if e.money then
 					local parts = { CoinParts(e.money) } -- gold, silver, copper
@@ -403,42 +618,37 @@ local function ShowPanel(owner, entries)
 							s:SetText(text)
 							s:SetTextColor(r, g, b)
 							h = math.max(h, s:GetStringHeight())
+							Sum(s, right)
 						end
 						right = right - (kind == "c" and COL_C or COL_S)
 					end
 				else
 					local v = Take(p, "value", used)
+					v:SetFontObject(FONTS.value)
 					v:SetPoint("TOPRIGHT", -PAD, y)
 					v:SetText(e.value or "")
 					v:SetTextColor(r, g, b)
 					h = math.max(h, v:GetStringHeight())
+					Sum(v, -PAD)
 				end
 				y = y - h - ROW_GAP
+				if cur then cur.bottom = y end
 			end
 			if sec[section] then sec[section].finish = y end
 		end
 	end
+	-- As tall as its rows, always (user, 2026-12-20, 2026-12-21: the empty
+	-- space under them).
 	Lay({})
-	-- Each group spread over its half (user, 2026-12-08: no empty space):
-	-- the room left between its last row and the line under it (or the
-	-- panel's bottom) shared out between its rows, at most SPREAD_MAX each,
-	-- so the buttons stay near their prices.
-	if layout then
-		local extra = {}
-		local bottom = -(InsetHeight() - PAD)
-		for i, st in pairs(sec) do
-			local limit = layout.dividers[i] and (layout.dividers[i] + SPREAD_MARGIN) or bottom
-			if st.rows > 1 and st.finish and st.finish > limit then
-				extra[i] = math.min(SPREAD_MAX, math.floor((st.finish - limit) / (st.rows - 1)))
-			end
-		end
-		if next(extra) then Lay(extra) end
-	end
-	for i = nButtons + 1, #p.buttons do p.buttons[i]:Hide() end
 	for kind, pool in pairs(p.pools) do
 		for i = used[kind] + 1, #pool do pool[i]:Hide() end
 	end
-	Divider(p, layout and layout.dividers)
+	Columns(p, blocks, labelW, valueL)
+	local ys = {}
+	for _, d in ipairs(lines) do ys[#ys + 1] = d end
+	Divider(p, ys)
+	fitH = ns.SHELL_T + ns.SHELL_B + PAD - y
+	p.shell:SetHeight(fitH)
 	p.shell:Show()
 end
 
@@ -632,15 +842,15 @@ end
 -- ------------------------------------------------------------ the summaries
 local RED = { 1, 0.25, 0.25 }
 
--- A group: "Exactly like yours: 4", then Lowest and Median, the sums one
+-- A group: "Exactly like yours  x4", then Lowest and Median, the sums one
 -- under another. The few cheapest far under the rest (dumps, NormalLow) get
 -- a red row of their own, and Lowest is then the first one above them (user, 2026-12-07).
--- Then, for that group alone (user, 2026-12-08): your price against its
--- lowest, and its own pair of buttons. Min: one step under the lowest, or
--- the same price when that auction is yours (no undercutting yourself).
--- Median: one step under the median.
-local function Group(e, head, prices, own, median, price)
-	e[#e + 1] = { head = head }
+-- head: its name; count: how many, on the right as "x14" (user,
+-- 2026-12-20: the number in the prices' column, not in the name).
+-- Returns the lowest, the median, and your price against the lowest (for
+-- "Your markup", MarkupBox).
+local function Group(e, head, count, prices, own, median, price)
+	e[#e + 1] = { head = head, count = count }
 	if not prices[1] then return end
 	local low, dumps = NormalLow(prices)
 	if dumps > 0 then
@@ -652,18 +862,10 @@ local function Group(e, head, prices, own, median, price)
 	if median then
 		e[#e + 1] = { label = "Median", money = median }
 	end
-	local v = Versus(price, low)
-	if v then
-		e[#e + 1] = { label = "Yours vs lowest", value = v }
-	end
-	if low then
-		e[#e + 1] = { gap = ROW_GAP }
-		e[#e + 1] = { button = "Min", price = own[low] and low or Under(low) }
-		if median then
-			e[#e + 1] = { button = "Median", price = Under(median) }
-		end
-	end
-	return low, median
+	-- Its prices to put in: in "Price put in", by each choice (user,
+	-- 2026-12-20: the two places said the same); yours against the lowest
+	-- under them, in "Your markup".
+	return low, median, Versus(price, low)
 end
 
 -- ------------------------------------------------------------ price history
@@ -718,6 +920,52 @@ local function Record(key, groups)
 	else
 		h[#h + 1] = snap
 	end
+	-- the bags' prices go by it (AuctionHouseAssistant_Price)
+	if BagAssistant_Refresh then pcall(BagAssistant_Refresh) end
+end
+
+-- The price of one, for the bags and item tooltips (user, 2026-12-21: "our
+-- median minus one copper from the last scan"): the median of the item's
+-- last look in Sell, less 1 copper; gear: of the ones exactly like it, else
+-- of the other variants. No look, or nobody sold it then: nil, nothing
+-- shown (no other addon's price).
+local function LastMedian(h)
+	local snap = type(h) == "table" and h[#h]
+	if type(snap) ~= "table" then return nil end
+	for i = 4, #snap, 3 do
+		local m = snap[i]
+		if type(m) == "number" and m > 0 then return m end
+	end
+end
+
+function AuctionHouseAssistant_Price(id, link)
+	id = tonumber(id) or (link and tonumber(link:match("item:(%d+)")))
+	if not id then return nil end
+	local m = LastMedian(HistoryOf("c:" .. id)) or LastMedian(HistoryOf("i:" .. id))
+	if not m and link then
+		-- gear: by its name (with the suffix) and level, as Sell keys it
+		local name = NameOf(link)
+		local level = C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(link)
+		if name then
+			m = level and LastMedian(HistoryOf(("g:%d:%s:%d"):format(id, name, level)))
+			if not m then
+				-- the level read another way: the newest look of that name
+				local prefix = ("g:%d:%s:"):format(id, name)
+				local all = AuctionHouseAssistantGlobal and AuctionHouseAssistantGlobal.ahHistory
+				local items = type(all) == "table"
+					and all[(GetRealmName() or "?") .. "|" .. (UnitFactionGroup("player") or "?")]
+				local newest = 0
+				for key, h in pairs(type(items) == "table" and items or {}) do
+					local snap = type(h) == "table" and h[#h]
+					if key:sub(1, #prefix) == prefix and type(snap) == "table" and (snap[1] or 0) > newest then
+						newest, m = snap[1], LastMedian(h)
+					end
+				end
+			end
+		end
+	end
+	if not m then return nil end
+	return math.max(1, m - 1)
 end
 
 -- The chart, right of the panel (user, 2026-12-08): for each group a line
@@ -735,7 +983,6 @@ local MIN_COLOR, MED_COLOR = { 0.25, 1, 0.25 }, { 1, 0.82, 0 }
 local BAR_COLOR = { 0.6, 0.6, 0.6, 0.7 }
 local SMALL = "GameFontHighlightSmall"
 local DATE_FMT = "%d.%m %H:%M"
-local hist
 
 local function MoneyText(c)
 	local g, s, k = CoinParts(c)
@@ -1027,11 +1274,58 @@ end
 local function HistPanel()
 	if hist then return hist end
 	hist = CreateFrame("Frame", nil, AuctionHouseFrame)
-	Shell(hist, Panel(), HIST_W, "Price history") -- hides with the panel
+	Shell(hist, Panel(), HIST_W, "Price history", "history") -- hides with the panel
 	-- On the first group's heading line, at the right.
 	hist.legend = hist:CreateFontString(nil, "OVERLAY", SMALL)
 	hist.legend:SetText("|cff40ff40Min|r   |cffffd100Median|r   |cff999999Count|r")
 	hist.charts = {}
+	-- An X in its title bar, over the drag strip (Move.lua).
+	local shell = hist.shell
+	local ok, x = pcall(CreateFrame, "Button", nil, shell, "UIPanelCloseButtonDefaultAnchors")
+	if not ok or not x then
+		x = CreateFrame("Button", nil, shell, "UIPanelCloseButton")
+		x:SetPoint("TOPRIGHT", shell, "TOPRIGHT", 1, 0)
+	end
+	x:SetFrameLevel(shell:GetFrameLevel() + 40)
+	x:SetScript("OnClick", function()
+		histClosed = true
+		shell:Hide()
+	end)
+	-- Over the window and "Price put in" wherever it lies (user, 2026-12-20:
+	-- dragged over them, their borders and radios showed through it): raised
+	-- when it opens, and when clicked or dragged (toplevel).
+	shell:SetToplevel(true)
+	shell:HookScript("OnShow", function(self) self:Raise() end)
+	-- Gone (its X, no history, another tab, the window shut): the window
+	-- back where it was; a frame later, so going from one Sell frame to
+	-- the other does not move it to and fro.
+	shell:HookScript("OnHide", function()
+		C_Timer.After(0, function()
+			if shell:IsVisible() then return end
+			homeTop = nil
+			if ns.AHAuto then ns.AHAuto(nil) end
+		end)
+	end)
+	-- Dragged loose: only until the window closes (Move.lua).
+	AuctionHouseFrame:HookScript("OnHide", function() shell.loose = nil end)
+	-- Bags opened or shut: room again.
+	local function Again()
+		C_Timer.After(0, function()
+			if shell:IsVisible() then ArrangeHist() end
+		end)
+	end
+	local bags = {}
+	for i = 1, (NUM_CONTAINER_FRAMES or 13) do bags[#bags + 1] = _G["ContainerFrame" .. i] or false end
+	-- and the boxes it hangs under, shown or not
+	bags[#bags + 1] = _G.ContainerFrameCombinedBags or false
+	bags[#bags + 1] = modeBox or false
+	bags[#bags + 1] = markupBox or false
+	for _, b in pairs(bags) do
+		if b and b.HookScript then
+			b:HookScript("OnShow", Again)
+			b:HookScript("OnHide", Again)
+		end
+	end
 	return hist
 end
 
@@ -1039,7 +1333,7 @@ end
 -- snapshots (default: in order). No history: hidden.
 local function ShowHistory(key, names, idx)
 	local h = key and HistoryOf(key)
-	if not (h and h[1] and names) then
+	if histClosed or not (h and h[1] and names) then
 		if hist then hist.shell:Hide() end
 		return
 	end
@@ -1065,6 +1359,17 @@ local function ShowHistory(key, names, idx)
 	for gi = #names + 1, #p.charts do p.charts[gi]:Hide() end
 	Divider(p, L.dividers)
 	p.shell:Show()
+	ArrangeHist()
+end
+
+-- The prices on the "Price put in" buttons.
+local function PutPrices(median, low, lowOwn)
+	if modeBox and modeBox.SetPrices then modeBox.SetPrices(median, low, lowOwn) end
+end
+
+-- "Your markup": rows { label, value }; a row without a value left out.
+local function Markup(rows)
+	if markupBox and markupBox.SetRows then markupBox.SetRows(rows) end
 end
 
 local function ItemLabel()
@@ -1074,8 +1379,9 @@ local function ItemLabel()
 	local price = sell.PriceInput:GetAmount()
 	local e = {}
 	local key, names, groups, idx, autoMedian, autoLow, autoLowOwn
+	local markup -- rows of "Your markup"
 	if view.gear then
-		local eLow, eMedian, oLow, oMedian
+		local eLow, eMedian, oLow, oMedian, eVs, oVs
 		local hasE, hasO = #view.exact > 0, #view.other > 0
 		-- Only one of the two: that one alone, both panels half as tall.
 		local both = hasE and hasO
@@ -1085,14 +1391,14 @@ local function ItemLabel()
 		e.layout = Layout(both and 2 or 1)
 		e[#e + 1] = { section = 1 }
 		if hasE then
-			eLow, eMedian = Group(e, ("Exactly like yours: %d"):format(#view.exact),
+			eLow, eMedian, eVs = Group(e, "Exactly like yours", tostring(#view.exact),
 				exactP, exactOwn, MedianOf(exactP), price)
 		elseif not hasO then
 			e[#e + 1] = { head = "None exactly like yours" }
 		end
 		if hasO then
 			if both then e[#e + 1] = { section = 2 } end
-			oLow, oMedian = Group(e, ("Other variants: %d%s"):format(#view.other, more),
+			oLow, oMedian, oVs = Group(e, "Other variants", #view.other .. more,
 				otherP, otherOwn, MedianOf(otherP), price)
 		end
 		local t = Target()
@@ -1109,6 +1415,11 @@ local function ItemLabel()
 				autoLow, autoLowOwn = oLow, oLow and otherOwn[oLow]
 			end
 			if both then
+				markup = { { "Vs exactly like yours", eVs }, { "Vs other variants", oVs } }
+			else
+				markup = { { "Vs lowest", eVs or oVs } }
+			end
+			if both then
 				names = { "Exactly like yours", "Other variants" }
 			elseif hasO then
 				names, idx = { "Other variants" }, { 2 }
@@ -1118,9 +1429,9 @@ local function ItemLabel()
 		end
 	else
 		SetHalf(true)
-		local low, median
+		local low, median, vs
 		if allP[1] then
-			low, median = Group(e, ("On sale: %d%s"):format(#allP, more), allP, allOwn,
+			low, median, vs = Group(e, "On sale", #allP .. more, allP, allOwn,
 				MedianOf(allP), price)
 		elseif view.full and view.n == 0 then
 			e[1] = { head = "Nobody sells it now" }
@@ -1129,11 +1440,14 @@ local function ItemLabel()
 		names = { "On sale" }
 		groups = { { #allP, low, median } }
 		autoMedian, autoLow, autoLowOwn = median, low, low and allOwn[low]
+		markup = { { "Vs lowest", vs } }
 	end
 	if key and view.full then Record(key, groups) end
 	ShowPanel(sell, e)
 	ShowHistory(key, names, idx)
 	-- Last: putting the price in shows the panel again with it.
+	PutPrices(autoMedian, autoLow, autoLowOwn)
+	Markup(markup)
 	AutoPrice(sell, view.full, sell.listDisplayedItemKey.itemID, autoMedian, autoLow, autoLowOwn)
 end
 
@@ -1155,6 +1469,8 @@ local function CommodityLabel()
 	SetHalf(true) -- one group: half as tall
 	if units == 0 then
 		if full then Record(key, { { 0 } }) end
+		PutPrices()
+		Markup()
 		ShowPanel(cSell, full and { { head = "Nobody sells it now" } } or nil)
 		ShowHistory(key, names)
 		return
@@ -1179,11 +1495,13 @@ local function CommodityLabel()
 		median = math.floor((UnitAt(units / 2) + UnitAt(units / 2 + 1)) / 2 + 0.5)
 	end
 	local e = {}
-	local low = Group(e, ("On sale: %d%s, price each"):format(units, full and "" or "+"),
+	local low, _, vs = Group(e, "On sale, price each", units .. (full and "" or "+"),
 		prices, own, median, cSell.PriceInput:GetAmount())
 	if full then Record(key, { { units, low, median } }) end
 	ShowPanel(cSell, e)
 	ShowHistory(key, names)
+	PutPrices(median, low, low and own[low])
+	Markup({ { "Vs lowest", vs } })
 	AutoPrice(cSell, full, itemID, median, low, low and own[low])
 end
 
@@ -1199,7 +1517,6 @@ local SafeCommodityLabel = Safely("AuctionSell stacks", CommodityLabel)
 -- The choice of price put in (PriceMode), right in the Sell tab (user,
 -- 2026-12-09): a small frame under the panel, one radio button a line.
 -- A new choice puts the price in again for the item in the frame.
-local modeBox
 local function ModeBox()
 	if modeBox then return modeBox end
 	local shell = Panel().shell
@@ -1209,14 +1526,34 @@ local function ModeBox()
 	local inner = CreateFrame("Frame", nil, box)
 	ns.AHInset(inner, box, Rock())
 	box.radios = {}
-	local LINE = 20
+	-- Each choice with its price on a button on the right (user, 2026-12-20:
+	-- the "Put in" buttons in the panel said the same twice); a click puts
+	-- that price in, as the panel's buttons did.
+	local LINE = BTN_H + 2
+	box.prices = {}
 	for i, mode in ipairs(MODES) do
 		local ok, r = pcall(CreateFrame, "CheckButton", nil, inner, "UIRadioButtonTemplate")
 		if not ok then r = CreateFrame("CheckButton", nil, inner, "UICheckButtonTemplate") end
 		r:SetSize(16, 16)
-		r:SetPoint("TOPLEFT", inner, "TOPLEFT", 6, -6 - (i - 1) * LINE)
+		r:SetPoint("TOPLEFT", inner, "TOPLEFT", 6, -6 - (i - 1) * LINE - (BTN_H - 16) / 2)
+		local b = CreateFrame("Button", nil, inner, "UIPanelButtonTemplate")
+		b:SetHeight(BTN_H)
+		b:SetText("")
+		b:SetPoint("RIGHT", inner, "TOPRIGHT", -6, -6 - (i - 1) * LINE - BTN_H / 2)
+		b.t = b:CreateFontString(nil, "OVERLAY", NUM_FONT)
+		b.t:SetPoint("CENTER")
+		b:SetScript("OnClick", function(self)
+			local ok, err = pcall(SetPrice, panel and panel.owner, self.price)
+			if not ok then Report("AuctionSell price", err) end
+		end)
+		b:Hide()
+		box.prices[i] = b
 		local t = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		t:SetPoint("LEFT", r, "RIGHT", 4, 0)
+		-- Short of the button: a long name cut, not under it.
+		t:SetPoint("RIGHT", b, "LEFT", -4, 0)
+		t:SetJustifyH("LEFT")
+		t:SetWordWrap(false)
 		t:SetText(mode[2])
 		if r.text then r.text:SetText("") end
 		if r.Text then r.Text:SetText("") end
@@ -1232,7 +1569,24 @@ local function ModeBox()
 		end)
 		box.radios[i] = r
 	end
-	box:SetHeight(ns.SHELL_T + ns.SHELL_B + 12 + #MODES * LINE)
+	box:SetHeight(ns.SHELL_T + ns.SHELL_B + 12 + #MODES * LINE - 2)
+	-- The prices of the item in the Sell frame; none: no buttons.
+	function box.SetPrices(median, low, lowOwn)
+		for i, mode in ipairs(MODES) do
+			local b = box.prices[i]
+			local v = ModePrice(mode[1], median, low, lowOwn)
+			if v then
+				local g, sv, c = CoinParts(v)
+				b.t:SetText((table.concat({ g or "", sv or "", c }, " "):gsub("^ +", "")))
+				b:SetWidth(math.ceil(b.t:GetStringWidth()) + 2 * BTN_INSET + 4)
+				b.price = v
+				b:Show()
+			else
+				b.price = nil
+				b:Hide()
+			end
+		end
+	end
 	box:SetScript("OnShow", function(self)
 		local m = PriceMode()
 		for _, o in ipairs(self.radios) do o:SetChecked(o.mode == m) end
@@ -1241,10 +1595,59 @@ local function ModeBox()
 	return box
 end
 
+-- "Your markup" (user, 2026-12-20): your price against the lowest, under
+-- "Price put in", so a choice there shows what it makes of your price right
+-- under it. One row, or one per group for gear in two. No price typed: hidden.
+local function MarkupBox()
+	if markupBox then return markupBox end
+	local mb = ModeBox()
+	local box = ns.AHShell(Panel().shell, "Your markup", Rock())
+	box:SetPoint("TOPLEFT", mb, "BOTTOMLEFT", 0, 2)
+	box:SetPoint("TOPRIGHT", mb, "BOTTOMRIGHT", 0, 2)
+	local inner = CreateFrame("Frame", nil, box)
+	ns.AHInset(inner, box, Rock())
+	local LINE = 18
+	box.rows = {}
+	for i = 1, 2 do
+		local l = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		l:SetPoint("TOPLEFT", inner, "TOPLEFT", 8, -7 - (i - 1) * LINE)
+		local v = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		v:SetPoint("TOPRIGHT", inner, "TOPRIGHT", -8, -7 - (i - 1) * LINE)
+		box.rows[i] = { l, v }
+	end
+	function box.SetRows(rows)
+		local n = 0
+		for _, r in ipairs(rows or {}) do
+			if r[2] and n < #box.rows then
+				n = n + 1
+				box.rows[n][1]:SetText(r[1])
+				box.rows[n][2]:SetText(r[2])
+				box.rows[n][1]:Show()
+				box.rows[n][2]:Show()
+			end
+		end
+		for i = n + 1, #box.rows do
+			box.rows[i][1]:Hide()
+			box.rows[i][2]:Hide()
+		end
+		if n == 0 then box:Hide() return end
+		box:SetHeight(ns.SHELL_T + ns.SHELL_B + 10 + n * LINE)
+		box:Show()
+	end
+	box:Hide()
+	markupBox = box
+	return box
+end
+
 -- ------------------------------------------------------------ setup
 local ev = CreateFrame("Frame")
 
 local function Setup()
+	-- The window dragged by its title bar (Move.lua), whatever the rest finds.
+	if ns.MoveAH and AuctionHouseFrame then
+		local ok, err = pcall(ns.MoveAH)
+		if not ok then Report("Window dragging", err) end
+	end
 	if sell or not (AuctionHouseFrame and AuctionHouseFrame.ItemSellFrame) then return end
 	sell = AuctionHouseFrame.ItemSellFrame
 	list = sell:GetItemSellList()
@@ -1265,6 +1668,8 @@ local function Setup()
 	do
 		local ok, err = pcall(ModeBox)
 		if not ok then Report("AuctionSell price choice", err) end
+		ok, err = pcall(MarkupBox)
+		if not ok then Report("AuctionSell markup", err) end
 	end
 	-- Price typed, quantity or duration changed, another item put in.
 	hooksecurefunc(sell, "UpdatePostState", SafeItemLabel)
@@ -1272,6 +1677,14 @@ local function Setup()
 	-- The panel goes with its Sell frame (another tab, the window closed).
 	sell:HookScript("OnShow", SafeItemLabel)
 	sell:HookScript("OnHide", function() ShowPanel(sell) end)
+	-- Sell left (another tab, the window shut): the history's X forgotten.
+	-- A frame later: going from one Sell frame to the other is not leaving.
+	local function LeftSell()
+		C_Timer.After(0, function()
+			if not (sell:IsShown() or (cSell and cSell:IsShown())) then histClosed = false end
+		end)
+	end
+	sell:HookScript("OnHide", LeftSell)
 	ev:RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED")
 	ev:RegisterEvent("ITEM_SEARCH_RESULTS_ADDED")
 
@@ -1282,6 +1695,7 @@ local function Setup()
 		hooksecurefunc(cSell, "SetItem", SafeCommodityLabel)
 		cSell:HookScript("OnShow", SafeCommodityLabel)
 		cSell:HookScript("OnHide", function() ShowPanel(cSell) end)
+		cSell:HookScript("OnHide", LeftSell)
 		ev:RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED")
 		ev:RegisterEvent("COMMODITY_SEARCH_RESULTS_RECEIVED")
 		ev:RegisterEvent("COMMODITY_SEARCH_RESULTS_ADDED")

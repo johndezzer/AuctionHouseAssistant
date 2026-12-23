@@ -12,7 +12,9 @@
 -- read from supply and price: price up and supply down, demand rising; price
 -- down and supply up, demand falling; both the same way, no verdict, the
 -- numbers only. One cheap auction moves a day's lowest, so the last 2
--- scanned days are averaged and set against up to 7 before them.
+-- scanned days are set against the median of up to 7 before them, and a
+-- move counts only if both of the last days show it (user, 2026-12-16:
+-- "+10000%" from a thin item whose 1-silver lot was gone one day).
 -- The history is in Auctionator.Database, not in its public API (that has
 -- prices only): every read is guarded, and if Auctionator changes it, all of
 -- this stays quiet.
@@ -57,21 +59,32 @@ local function Avg(list, from, to)
 	return n > 0 and sum / n or nil
 end
 
--- The prices of days from..to, each day weighed by how many were on sale
--- that day (user, 2026-12-08: one lot must not count as much as 1000); a
--- day with no count weighs 1.
-local function WAvg(list, weights, from, to)
-	local sum, n = 0, 0
+-- The middle price of days from..to: one odd day, cheap or dear, does not
+-- move it (user, 2026-12-16; it was a mean weighed by supply, and a day of
+-- 1 copper took the base with it).
+local function Median(list, from, to)
+	local v = {}
+	for i = from, to do
+		if list[i] then v[#v + 1] = list[i] end
+	end
+	local n = #v
+	if n == 0 then return nil end
+	table.sort(v)
+	if n % 2 == 1 then return v[(n + 1) / 2] end
+	return (v[n / 2] + v[n / 2 + 1]) / 2
+end
+
+-- The lowest and highest price of days from..to.
+local function Range(list, from, to)
+	local lo, hi
 	for i = from, to do
 		local v = list[i]
 		if v then
-			local w = weights[i]
-			w = (type(w) == "number" and w > 0) and w or 1
-			sum = sum + v * w
-			n = n + w
+			if not lo or v < lo then lo = v end
+			if not hi or v > hi then hi = v end
 		end
 	end
-	return n > 0 and sum / n or nil
+	return lo, hi
 end
 
 local function Change(now, base)
@@ -132,18 +145,24 @@ local function TrendOf(entry)
 	local n = #days
 	local r1 = n - RECENT_DAYS + 1
 	local b1 = math.max(1, r1 - BASE_DAYS)
-	local pNow = WAvg(prices, supply, r1, n)
-	local dp = Change(pNow, WAvg(prices, supply, b1, r1 - 1))
-	if not dp then return nil end
+	local base = Median(prices, b1, r1 - 1)
+	local lo, hi = Range(prices, r1, n)
+	-- Up: even the lowest of the last days is up; down: even the highest
+	-- is down. The price shown is that one.
+	local up, down = Change(lo, base), Change(hi, base)
+	if not (up and down) then return nil end
 	local sNow = Avg(supply, r1, n)
 	local ds = Change(sNow, Avg(supply, b1, r1 - 1))
-	local t = { price = dp, supply = ds, now = pNow, supplyNow = sNow, span = days[n].d - days[b1].d }
-	if dp >= PRICE_MOVE then
-		t.dir = 1
+	local t = { supply = ds, supplyNow = sNow, base = base, span = days[n].d - days[b1].d }
+	if up >= PRICE_MOVE then
+		t.dir, t.price, t.now = 1, up, lo
 		if ds and ds <= -SUPPLY_MOVE then t.verdict = "Demand rising" end
-	elseif dp <= -PRICE_MOVE then
-		t.dir = -1
+	elseif down <= -PRICE_MOVE then
+		t.dir, t.price, t.now = -1, down, hi
 		if ds and ds >= SUPPLY_MOVE then t.verdict = "Demand falling" end
+	else
+		t.now = (lo + hi) / 2
+		t.price = Change(t.now, base)
 	end
 	return t
 end
@@ -319,7 +338,7 @@ local function Compute(done)
 			for j = i, last do
 				local k = keys[j]
 				local okT, t = pcall(TrendOf, d[k])
-				if okT and t and t.dir and t.now >= LIST_MIN_PRICE
+				if okT and t and t.dir and t.now >= LIST_MIN_PRICE and t.base >= LIST_MIN_PRICE
 					and (t.supplyNow or LIST_MIN_SUPPLY) >= LIST_MIN_SUPPLY then
 					t.key, t.itemID = k, ItemIDOf(k)
 					local into = t.dir == 1 and rising or falling
