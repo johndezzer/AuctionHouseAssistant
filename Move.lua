@@ -10,6 +10,8 @@
 -- the top left corner on the screen.
 local _, ns = ...
 if ns.off then return end
+-- Run once the saved settings are read, not at all while turned off (Guard.lua).
+ns.Run(function()
 
 local function Store()
 	if type(AuctionHouseAssistantGlobal) ~= "table" then AuctionHouseAssistantGlobal = {} end
@@ -143,3 +145,5 @@ function ns.MoveShell(shell, key, attach, height, forget)
 		shell:SetHeight(height())
 	end
 end
+
+end)

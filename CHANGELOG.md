@@ -2,6 +2,7 @@
 
 ## 0.6.0
 
+- Options: a tick by the addon's name turns all of it off and on again, with a reload of the interface; for this character only.
 - Sell tab: pick which price goes in by itself: a step under the median (the default), the lowest, or a step under the lowest. Thanks to Diogen8.
 
 - Market moves: no more 100-item cap. Rising and Falling list every item that moved 25% or more (worth 10 silver or more, 3 or more on sale); the tabs and the line at the bottom show the real counts.

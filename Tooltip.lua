@@ -3,6 +3,8 @@
 -- "Auction" line Auctionator draws shows our price (user, 2026-12-21).
 local _, ns = ...
 if ns.off then return end -- the old addon is on (Guard.lua)
+-- Run once the saved settings are read, not at all while turned off (Guard.lua).
+ns.Run(function()
 
 local function Report(step, err)
 	if AuctionHouseAssistant_ReportError then AuctionHouseAssistant_ReportError(step, err) end
@@ -64,4 +66,6 @@ ev:SetScript("OnEvent", function()
 	if not ok then Report("Auctionator tooltips", err) end
 	ok, err = pcall(OurAuctionLine)
 	if not ok then Report("Auction tooltip line", err) end
+end)
+
 end)

@@ -1,6 +1,8 @@
 -- The round minimap button, as Quest Assistant has it (its ZoneQuests.lua).
 local _, ns = ...
 if ns.off then return end -- the old addon is on (Guard.lua)
+-- Run once the saved settings are read, not at all while turned off (Guard.lua).
+ns.Run(function()
 
 -- A round button on the minimap's edge (LibDBIcon's when there, else our
 -- own, draggable). o: key (the LibDataBroker name), global (our own
@@ -73,3 +75,5 @@ local function MinimapButton(o)
 end
 
 ns.MinimapButton = MinimapButton
+
+end)

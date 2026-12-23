@@ -24,6 +24,8 @@
 -- Nothing protected: the list's data provider, its selection and paging.
 local _, ns = ...
 if ns.off then return end -- the old addon is on (Guard.lua)
+-- Run once the saved settings are read, not at all while turned off (Guard.lua).
+ns.Run(function()
 
 local MAX_RESULTS = 500 -- pages in more auctions up to this many rows
 -- Your price this far under the lowest: shown in red.
@@ -1759,3 +1761,5 @@ if loaded then
 	local ok, err = pcall(Setup)
 	if not ok then Report("AuctionSell setup", err) end
 end
+
+end)

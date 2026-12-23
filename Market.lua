@@ -20,6 +20,8 @@
 -- this stays quiet.
 local _, ns = ...
 if ns.off then return end -- the old addon is on (Guard.lua)
+-- Run once the saved settings are read, not at all while turned off (Guard.lua).
+ns.Run(function()
 
 local CALLER = "AuctionHouseAssistant"
 local PRICE_MOVE = 0.25 -- the X: a price move this big is marked
@@ -153,7 +155,10 @@ local function TrendOf(entry)
 	if not (up and down) then return nil end
 	local sNow = Avg(supply, r1, n)
 	local ds = Change(sNow, Avg(supply, b1, r1 - 1))
-	local t = { supply = ds, supplyNow = sNow, base = base, span = days[n].d - days[b1].d }
+	-- last: the last scan alone against the base, for Recipe Assistant's grey
+	-- numbers where no move is confirmed (user, 2026-12-24)
+	local t = { supply = ds, supplyNow = sNow, base = base, span = days[n].d - days[b1].d,
+		last = Change(prices[n], base) }
 	if up >= PRICE_MOVE then
 		t.dir, t.price, t.now = 1, up, lo
 		if ds and ds <= -SUPPLY_MOVE then t.verdict = "Demand rising" end
@@ -203,14 +208,15 @@ local function Trend(link, itemID)
 end
 ns.marketTrend = Trend
 -- For other addons (Recipe Assistant's mob drops; user, 2026-12-13): an
--- item's move by its id, { price, supply, now, dir, verdict }, or nil.
+-- item's move by its id, { price, supply, now, dir, verdict, last }, or nil;
+-- no dir: no move both of the last scans confirm.
 AuctionHouseAssistant_MarketTrend = function(itemID)
 	local ok, t = pcall(Trend, nil, itemID)
 	return ok and t or nil
 end
 
 local function Pct(v)
-	return ("%+d%%"):format(math.floor(v * 100 + (v >= 0 and 0.5 or -0.5)))
+	return ("%+d%%"):format(math.floor(v * 100 + 0.5))
 end
 
 local UP, DOWN = { 0.25, 1, 0.25 }, { 1, 0.25, 0.25 }
@@ -1505,4 +1511,6 @@ ev:SetScript("OnEvent", function(_, event, name)
 		end)
 		if not ok then Report("Market register", err) end
 	end
+end)
+
 end)
