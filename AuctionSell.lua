@@ -6,6 +6,9 @@
 --    item level), then a gold line (no text), then the other variants in the
 --    game's order: for when there are none or few. The price put in for you
 --    is one step under the median (AutoPrice), once all auctions are in.
+--    None exactly like yours: first the variants with your item's main stat
+--    at the same value ("+7 Stamina"), and the prices go by them (user,
+--    2026-12-25: by every variant they were random).
 --  * Everything you sell, gear and stacks alike: a panel beside the window,
 --    on its right: how many are on sale, the lowest price and the median, in
 --    coins, one under another; for gear the exact ones, a gap, then the
@@ -664,15 +667,18 @@ end
 
 -- ------------------------------------------------------------ gear: exact or not
 -- Result indices of the current list, split; on = shown split (gear only).
-local view = { on = false, gear = false, full = true, n = -1, exact = {}, other = {} }
+-- first: the group on top, exact or alike; near: the heading of the alike
+-- ones ("+7 Stamina"), only when none is exact and some are alike.
+local view = { on = false, gear = false, full = true, n = -1, exact = {}, other = {}, alike = {} }
+view.first = view.exact
 -- The list row with the gold line on its top: the first other variant, when
 -- there are both exact ones and others. No row of its own, no text in it
 -- (user, 2026-12-07): the counts are in the panel.
 local lineIndex
 -- Buyouts only (an auction with a bid alone is not a price anyone paid), sorted.
-local exactP, otherP, allP = {}, {}, {}
+local exactP, otherP, allP, alikeP = {}, {}, {}, {}
 -- Prices at which one of your own auctions is listed: not undercut (price -> true).
-local exactOwn, otherOwn, allOwn = {}, {}, {}
+local exactOwn, otherOwn, allOwn, alikeOwn = {}, {}, {}, {}
 
 local function NameOf(link)
 	return link and link:match("|h%[(.-)%]|h")
@@ -687,6 +693,7 @@ local function Target()
 		local key = C_AuctionHouse.GetItemKeyFromItem(loc)
 		lastTarget = {
 			itemID = C_Item.GetItemID(loc),
+			link = C_Item.GetItemLink(loc),
 			name = NameOf(C_Item.GetItemLink(loc)),
 			level = C_Item.GetCurrentItemLevel(loc),
 			suffix = key and key.itemSuffix or 0,
@@ -715,13 +722,150 @@ local function Same(r, t)
 	return (r.itemKey.itemSuffix or 0) == t.suffix
 end
 
+-- The main stat of an item (user, 2026-12-25): the biggest of the five,
+-- resistances and the rest not counted; two as big as each other: both.
+-- MainStats(link): { { stat, value }, ... } and its heading ("+7 Stamina").
+-- HasStats(link, main): it has them all at the same values.
+local MainStats, HasStats
+do
+	local STATS = { "STRENGTH", "AGILITY", "STAMINA", "INTELLECT", "SPIRIT" }
+	local known = {} -- link -> { STAMINA = 7 }; {}: read, has none
+
+	-- "%c%d Stamina" as a pattern, in the client's language.
+	local patterns
+	local function Patterns()
+		if patterns then return patterns end
+		patterns = {}
+		for _, stat in ipairs(STATS) do
+			local list = {}
+			local fmt, short = _G["ITEM_MOD_" .. stat], _G["ITEM_MOD_" .. stat .. "_SHORT"]
+			if type(fmt) == "string" then
+				local pat = fmt:gsub("%%%d?%$?c", "\1"):gsub("%%%d?%$?[ds]", "\2")
+				pat = pat:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
+				pat = pat:gsub("\1", "%%+"):gsub("\2", "(%%d+)")
+				if pat:find("(%d+)", 1, true) then list[1] = "^" .. pat .. "$" end
+			end
+			if type(short) == "string" then
+				list[#list + 1] = "^%+(%d+) " .. short:gsub("%p", "%%%0") .. "$"
+			end
+			patterns[stat] = list
+		end
+		return patterns
+	end
+
+	-- Off the item's tooltip: what you see, the suffix's stats included.
+	-- Second answer: the tooltip was there.
+	local function FromTooltip(link)
+		local data = C_TooltipInfo and C_TooltipInfo.GetHyperlink and C_TooltipInfo.GetHyperlink(link)
+		local out, lines = {}, data and data.lines
+		for _, line in ipairs(lines or {}) do
+			local text = line.leftText
+			if type(text) == "string" then
+				text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%s+$", "")
+				for stat, list in pairs(Patterns()) do
+					for _, pat in ipairs(list) do
+						local v = tonumber((text:match(pat)))
+						if v then
+							out[stat] = (out[stat] or 0) + v
+							break
+						end
+					end
+				end
+			end
+		end
+		return out, lines and #lines > 1
+	end
+
+	local function FromGame(link)
+		local fn = C_Item and C_Item.GetItemStats or _G.GetItemStats
+		local t = fn and fn(link)
+		local out = {}
+		for _, stat in ipairs(STATS) do
+			local v = type(t) == "table" and t["ITEM_MOD_" .. stat .. "_SHORT"]
+			if type(v) == "number" and v > 0 then out[stat] = v end
+		end
+		return out
+	end
+
+	local function StatsOf(link)
+		if not link then return nil end
+		if known[link] then return known[link] end
+		local ok, out, there = pcall(FromTooltip, link)
+		if not ok or not next(out) then
+			local ok2, more = pcall(FromGame, link)
+			if ok2 and next(more) then
+				out = more
+			elseif not (ok and there) then
+				return nil -- not in yet: read again next time
+			end
+		end
+		known[link] = out
+		return out
+	end
+
+	function MainStats(link)
+		local stats = StatsOf(link)
+		if not (stats and next(stats)) then return nil end
+		local top = 0
+		for _, v in pairs(stats) do top = math.max(top, v) end
+		local main, names = {}, {}
+		for _, stat in ipairs(STATS) do
+			if stats[stat] == top then
+				main[#main + 1] = { stat, top }
+				names[#names + 1] = ("+%d %s"):format(top, _G["ITEM_MOD_" .. stat .. "_SHORT"] or stat)
+			end
+		end
+		return main, table.concat(names, ", ")
+	end
+
+	function HasStats(link, main)
+		local stats = StatsOf(link)
+		if not stats then return false end
+		for _, m in ipairs(main) do
+			if stats[m[1]] ~= m[2] then return false end
+		end
+		return true
+	end
+end
+
+-- None exactly like yours: the others with its main stat at the same value
+-- into a group of their own (view.alike), out of the other variants.
+local function SplitAlike(key, t)
+	local main, text = MainStats(t.link)
+	if not main then return end
+	local rest = {}
+	for _, i in ipairs(view.other) do
+		local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
+		local into = r and HasStats(r.itemLink, main) and view.alike or rest
+		into[#into + 1] = i
+	end
+	if #view.alike == 0 then return end
+	view.near, view.first, view.other = text, view.alike, rest
+	wipe(otherP)
+	wipe(otherOwn)
+	for _, g in ipairs({ { view.alike, alikeP, alikeOwn }, { rest, otherP, otherOwn } }) do
+		for _, i in ipairs(g[1]) do
+			local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
+			local price = r and r.buyoutAmount
+			if price and price > 0 then
+				g[2][#g[2] + 1] = price
+				g[3][price] = g[3][price] or r.containsOwnerItem or nil
+			end
+		end
+	end
+end
+
 -- Prices of every item listed in the item Sell frame; the split for gear.
 local function Build()
 	view.on, view.gear, view.full, view.n, lineIndex = false, false, true, -1, nil
+	view.near, view.first = nil, view.exact
 	wipe(view.exact)
 	wipe(view.other)
+	wipe(view.alike)
 	wipe(exactP)
 	wipe(otherP)
+	wipe(alikeP)
+	wipe(alikeOwn)
 	wipe(allP)
 	wipe(exactOwn)
 	wipe(otherOwn)
@@ -754,13 +898,15 @@ local function Build()
 			end
 		end
 	end
+	if gear and #view.exact == 0 then SplitAlike(key, t) end
 	table.sort(exactP)
+	table.sort(alikeP)
 	table.sort(otherP)
 	table.sort(allP)
 	-- Split only when both groups are there: else the game's order is the same.
-	if not gear or #view.exact == 0 or #view.other == 0 then return end
+	if not gear or #view.first == 0 or #view.other == 0 then return end
 	view.on = true
-	lineIndex = #view.exact + 1
+	lineIndex = #view.first + 1
 end
 
 local reported = false
@@ -786,17 +932,20 @@ local function GetEntry(i)
 	local key = GearKey()
 	if key and C_AuctionHouse.GetNumItemSearchResults(key) ~= view.n then SafeBuild() end
 	if not (view.on and key) then return origGet(i) end
-	local nExact = #view.exact
-	local idx = i <= nExact and view.exact[i] or view.other[i - nExact]
+	local nFirst = #view.first
+	local idx = i <= nFirst and view.first[i] or view.other[i - nFirst]
 	return idx and C_AuctionHouse.GetItemSearchResultInfo(key, idx) or nil
 end
 
 -- The lowest that is not a dump, as the panel's Min goes by: of the exact
--- ones, else of the other variants.
+-- ones, else of the alike, else of the other variants.
 local function GearLow()
 	local low
 	if exactP[1] then
 		low = NormalLow(exactP)
+	end
+	if not low and alikeP[1] then
+		low = NormalLow(alikeP)
 	end
 	if not low and otherP[1] then
 		low = NormalLow(otherP)
@@ -811,7 +960,7 @@ local function BestEntry(self)
 	local key = GearKey()
 	local target = view.gear and key and GearLow()
 	if target then
-		for _, group in ipairs({ view.exact, view.other }) do
+		for _, group in ipairs({ view.first, view.other }) do
 			for _, idx in ipairs(group) do
 				local r = C_AuctionHouse.GetItemSearchResultInfo(key, idx)
 				if r and r.buyoutAmount == target then return r end
@@ -885,7 +1034,8 @@ end
 -- for the whole account. A look within an hour of the last one replaces
 -- it, so reopening the tab does not pile up copies.
 -- A snapshot: { time, count, lowest, median, count, lowest, median... },
--- false for a price the group did not have.
+-- false for a price the group did not have. Gear: exact, other variants,
+-- those with its main stat (since 2026-12-25; not in older ones).
 local REPLACE_WITHIN = 3600 -- seconds
 
 local function HistoryOf(key, create)
@@ -937,12 +1087,12 @@ end
 -- The price of one, for the bags and item tooltips (user, 2026-12-21: "our
 -- median minus one copper from the last scan"): the median of the item's
 -- last look in Sell, less 1 copper; gear: of the ones exactly like it, else
--- of the other variants. No look, or nobody sold it then: nil, nothing
--- shown (no other addon's price).
+-- of the ones with its main stat, else of the other variants. No look, or
+-- nobody sold it then: nil, nothing shown (no other addon's price).
 local function LastMedian(h)
 	local snap = type(h) == "table" and h[#h]
 	if type(snap) ~= "table" then return nil end
-	for i = 4, #snap, 3 do
+	for _, i in ipairs({ 4, 10, 7 }) do -- group 3, the alike, before the others
 		local m = snap[i]
 		if type(m) == "number" and m > 0 then return m end
 	end
@@ -1392,7 +1542,11 @@ local function ItemLabel()
 	local markup -- rows of "Your markup"
 	if view.gear then
 		local eLow, eMedian, oLow, oMedian, eVs, oVs
-		local hasE, hasO = #view.exact > 0, #view.other > 0
+		-- The first group: exactly like yours, or none is and these have its
+		-- main stat (view.near, their heading).
+		local near = view.near
+		local hasE, hasO = #view.first > 0, #view.other > 0
+		local firstP, firstOwn = near and alikeP or exactP, near and alikeOwn or exactOwn
 		-- Only one of the two: that one alone, both panels half as tall.
 		local both = hasE and hasO
 		SetHalf(not both)
@@ -1401,8 +1555,8 @@ local function ItemLabel()
 		e.layout = Layout(both and 2 or 1)
 		e[#e + 1] = { section = 1 }
 		if hasE then
-			eLow, eMedian, eVs = Group(e, "Exactly like yours", tostring(#view.exact),
-				exactP, exactOwn, MedianOf(exactP), price)
+			eLow, eMedian, eVs = Group(e, near or "Exactly like yours", tostring(#view.first),
+				firstP, firstOwn, MedianOf(firstP), price)
 		elseif not hasO then
 			e[#e + 1] = { head = "None exactly like yours" }
 		end
@@ -1415,26 +1569,27 @@ local function ItemLabel()
 		if t then
 			-- The exact item: its name carries the suffix ("of Spirit").
 			key = ("g:%d:%s:%d"):format(t.itemID or 0, t.name or "", t.level or 0)
-			groups = { { #view.exact, eLow, eMedian }, { #view.other, oLow, oMedian } }
-			-- The median of the exact ones, else of the other variants; the
+			local first = { #view.first, eLow, eMedian }
+			groups = { near and { 0 } or first, { #view.other, oLow, oMedian }, near and first or { 0 } }
+			-- The median of the first group, else of the other variants; the
 			-- lowest likewise.
 			autoMedian = eMedian or oMedian
 			if eMedian then
-				autoLow, autoLowOwn = eLow, eLow and exactOwn[eLow]
+				autoLow, autoLowOwn = eLow, eLow and firstOwn[eLow]
 			else
 				autoLow, autoLowOwn = oLow, oLow and otherOwn[oLow]
 			end
 			if both then
-				markup = { { "Vs exactly like yours", eVs }, { "Vs other variants", oVs } }
+				markup = { { near and "Vs " .. near or "Vs exactly like yours", eVs }, { "Vs other variants", oVs } }
 			else
 				markup = { { "Vs lowest", eVs or oVs } }
 			end
 			if both then
-				names = { "Exactly like yours", "Other variants" }
+				names, idx = { near or "Exactly like yours", "Other variants" }, { near and 3 or 1, 2 }
 			elseif hasO then
 				names, idx = { "Other variants" }, { 2 }
 			else
-				names, idx = { "Exactly like yours" }, { 1 }
+				names, idx = { near or "Exactly like yours" }, { near and 3 or 1 }
 			end
 		end
 	else

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Sell tab: when nobody sells exactly your item, the prices go by the variants with its main stat at the same value (+7 Stamina), listed on top as a group of their own; if there are none, by all variants as before. The price in bags and item tooltips goes by them too.
+
 ## 0.6.0
 
 - Options: a tick by the addon's name turns all of it off and on again, with a reload of the interface; for this character only.

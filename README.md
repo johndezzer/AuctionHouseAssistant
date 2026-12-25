@@ -35,6 +35,10 @@ or item level, so the price can come from a different item.
 - **Your exact item first.** For gear, the list shows the auctions of your
   exact item (same suffix, same item level) on top, then a gold line, then
   the other variants.
+- **None like yours? The same main stat.** When nobody sells your exact
+  item, the variants with the same main stat at the same value (say, +7
+  Stamina) go on top, and the prices are worked out from them. If there are
+  none of those either, from all the variants.
 - **A price panel** beside the window: how many are on sale, the lowest
   price and the median. Dumps, the few auctions far under the rest, are in
   red and don't count as the lowest.
