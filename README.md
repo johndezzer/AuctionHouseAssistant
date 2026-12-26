@@ -5,9 +5,13 @@ For World of Warcraft Forever.
 ## Install these too
 
 - **[Auctionator](https://www.curseforge.com/wow/addons/auctionator)**:
-  Market moves are read from its price history, and the prices in item
-  tooltips are its own. Without Auctionator only the help in the Sell tab
-  is left.
+  Market moves are read from its price history, and the price lines in item
+  tooltips are drawn by it: Auction is the lowest price, then the median,
+  each less 1 copper, from your last look in Sell. For an item you never
+  looked at there, the lowest is from Auctionator's last scan,
+  and there is no median. A reagent in the profession window shows one price, what
+  it costs you to buy: the vendor's if vendors sell it, else the lowest on
+  the auction. Without Auctionator only the help in the Sell tab is left.
 
 Auction House Assistant still loads without it. With **[Bag Assistant](https://github.com/johndezzer/BagAssistant)**, the
 price moves also show as arrows on your bag slots.

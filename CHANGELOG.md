@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Item tooltips: the Auction line has two prices, the lowest less 1 copper, then the median less 1 copper, from your last look in Sell. Never looked at there: only the lowest of Auctionator's last scan less 1 copper. The Vendor price stands right over the lowest. A reagent in the profession window has one price there, the lowest on sale: what it costs to buy. Its Vendor line is what a vendor asks for it, not what one pays you, and is gone for what no vendor sells (bolts of cloth, leather); what vendors do sell (threads, dyes) has no Auction line there.
 - Sell tab: when nobody sells exactly your item, the prices go by the variants with its main stat at the same value (+7 Stamina), listed on top as a group of their own; if there are none, by all variants as before. The price in bags and item tooltips goes by them too.
 
 ## 0.6.0

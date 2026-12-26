@@ -1088,26 +1088,32 @@ end
 -- median minus one copper from the last scan"): the median of the item's
 -- last look in Sell, less 1 copper; gear: of the ones exactly like it, else
 -- of the ones with its main stat, else of the other variants. No look, or
--- nobody sold it then: nil, nothing shown (no other addon's price).
+-- nobody sold it then: nil. Second value: the lowest of that same look, less
+-- 1 copper (the tooltip's first price; user, 2026-12-26), nil when unknown;
+-- third: that lowest itself.
 local function LastMedian(h)
 	local snap = type(h) == "table" and h[#h]
 	if type(snap) ~= "table" then return nil end
 	for _, i in ipairs({ 4, 10, 7 }) do -- group 3, the alike, before the others
 		local m = snap[i]
-		if type(m) == "number" and m > 0 then return m end
+		if type(m) == "number" and m > 0 then
+			local low = snap[i - 1]
+			return m, type(low) == "number" and low > 0 and low or nil
+		end
 	end
 end
 
 function AuctionHouseAssistant_Price(id, link)
 	id = tonumber(id) or (link and tonumber(link:match("item:(%d+)")))
 	if not id then return nil end
-	local m = LastMedian(HistoryOf("c:" .. id)) or LastMedian(HistoryOf("i:" .. id))
+	local m, low = LastMedian(HistoryOf("c:" .. id))
+	if not m then m, low = LastMedian(HistoryOf("i:" .. id)) end
 	if not m and link then
 		-- gear: by its name (with the suffix) and level, as Sell keys it
 		local name = NameOf(link)
 		local level = C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(link)
 		if name then
-			m = level and LastMedian(HistoryOf(("g:%d:%s:%d"):format(id, name, level)))
+			if level then m, low = LastMedian(HistoryOf(("g:%d:%s:%d"):format(id, name, level))) end
 			if not m then
 				-- the level read another way: the newest look of that name
 				local prefix = ("g:%d:%s:"):format(id, name)
@@ -1118,14 +1124,15 @@ function AuctionHouseAssistant_Price(id, link)
 				for key, h in pairs(type(items) == "table" and items or {}) do
 					local snap = type(h) == "table" and h[#h]
 					if key:sub(1, #prefix) == prefix and type(snap) == "table" and (snap[1] or 0) > newest then
-						newest, m = snap[1], LastMedian(h)
+						newest = snap[1]
+						m, low = LastMedian(h)
 					end
 				end
 			end
 		end
 	end
 	if not m then return nil end
-	return math.max(1, m - 1)
+	return math.max(1, m - 1), low and math.max(1, low - 1) or nil, low
 end
 
 -- The chart, right of the panel (user, 2026-12-08): for each group a line
