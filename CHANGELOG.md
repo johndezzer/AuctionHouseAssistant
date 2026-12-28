@@ -2,7 +2,21 @@
 
 ## Unreleased
 
-- Item tooltips: the Auction line has two prices, the lowest less 1 copper, then the median less 1 copper, from your last look in Sell. Never looked at there: only the lowest of Auctionator's last scan less 1 copper. The Vendor price stands right over the lowest. A reagent in the profession window has one price there, the lowest on sale: what it costs to buy. Its Vendor line is what a vendor asks for it, not what one pays you, and is gone for what no vendor sells (bolts of cloth, leather); what vendors do sell (threads, dyes) has no Auction line there.
+- Market moves: moves of 10% or more are listed, not 25%. A new column, On sale: how many there were on an average day before and how many now, beside the supply move, in the boxes too. The window is wider for it.
+- Options: a new look: a round icon by the name, a deep blue ground, bronze frames, a thin line under the name, white words on the buttons and small square ticks.
+- Market moves and the panels of the Sell tab let a little of the world through, as Damage Assistant's.
+- Market moves and the panels of the Sell tab: heads and rows in one size of letters.
+- Market moves: the same new look, in a double frame of bronze and gold, with a small square close button. Rising, Falling, List and Categories stand over the list now, not under the window.
+- Sell tab: "On sale now", "Price history", "Price put in" and "Your markup" in the same new look, no longer in the auction house's metal frames.
+- Market moves: items cheaper than 10 silver are in it too; only those with fewer than 3 on sale are left out.
+- Market moves: no column heads over the category boxes, there is no table under them. The boxes are a little taller instead, and each shows its 4 biggest moves; a category opened as a list has its columns to sort by, as before.
+- Opening the auction house asks for all its auctions at once, no more than every 15 minutes: the lowest price and the median of every item, not only of those you looked at in Sell. Bags and item tooltips go by them.
+- Item tooltips: under each price in Auction, how many are on sale at it.
+- Sell tab: "Lowest" in "Price put in" and in "Your markup" is the cheapest auction on sale, dumps too; it was the first one above the dumps. That one is a choice of its own now: "Lowest normal, a step under".
+- Item tooltips: Vendor and Auction stand in a small table instead of lines with the prices at the far edge, as wide as the tables of Professions Assistant under it. With Bag Assistant its In bags and In bank are in the same table.
+- Item tooltips: the game's own "Sell Price" line is gone, Auctionator's Vendor line says the same.
+- Item tooltips: the Vendor and Auction lines no longer vanish from every item until a reload. Auctionator stopped adding them once it could not make out one item (a random suffix).
+- Item tooltips: the Auction line has two prices, the lowest less 1 copper, then the median less 1 copper, from your last look in Sell. Never looked at there: only the lowest of Auctionator's last scan less 1 copper. A reagent in the profession window has one price there, the lowest on sale: what it costs to buy. Its Vendor line is what a vendor asks for it, not what one pays you, and is gone for what no vendor sells (bolts of cloth, leather); what vendors do sell (threads, dyes) has no Auction line there.
 - Sell tab: when nobody sells exactly your item, the prices go by the variants with its main stat at the same value (+7 Stamina), listed on top as a group of their own; if there are none, by all variants as before. The price in bags and item tooltips goes by them too.
 
 ## 0.6.0

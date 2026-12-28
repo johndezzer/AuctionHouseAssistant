@@ -41,7 +41,7 @@ local function Handle(frame, left, right)
 	h:SetPoint("TOPLEFT", frame, "TOPLEFT", left, 0)
 	h:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -right, 0)
 	h:SetHeight(22)
-	h:SetFrameLevel(frame:GetFrameLevel() + 30) -- over the frame's metal
+	h:SetFrameLevel(frame:GetFrameLevel() + 30) -- over what is in the frame
 	h:EnableMouse(true)
 	h:RegisterForDrag("LeftButton")
 	return h

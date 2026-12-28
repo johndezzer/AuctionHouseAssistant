@@ -13,7 +13,9 @@
 --    on its right: how many are on sale, the lowest price and the median, in
 --    coins, one under another; for gear the exact ones, a gap, then the
 --    other variants. A few cheapest auctions far under the rest (dumps) in
---    red, and the lowest counted from the first one above them. The median is always of
+--    red, then "Lowest normal", the first one above them; "Price put in" and
+--    "Your markup" take the cheapest of all as the lowest (user, 2026-12-28),
+--    with a choice of its own for the normal one. The median is always of
 --    the group's own prices, however few (user, 2026-12-08: of the exact
 --    ones, not of every variant). Under each group, for that group alone:
 --    your price against its lowest (red when well under it: money left
@@ -138,8 +140,9 @@ end
 -- Sums in three columns, gold, silver, copper, each number right-aligned in
 -- its own, so the coins stand one under another as in the game's list.
 -- 250 (user, 2026-12-21): "Median, a step under" and its price button fit
--- side by side in "Price put in".
-local PANEL_W, PAD, ROW_GAP, GROUP_GAP = 250, 10, 4, 10
+-- side by side in "Price put in"; 286 (2026-12-28): "Lowest normal, a step
+-- under" does; 320: in the larger letters of the heads.
+local PANEL_W, PAD, ROW_GAP, GROUP_GAP = 320, 10, 4, 10
 local COL_C, COL_S, COL_G = 34, 38, 56 -- column widths, copper on the right
 local NUM_FONT = _G.Number13FontWhite and "Number13FontWhite" or "GameFontHighlight"
 local FONTS = {
@@ -152,18 +155,9 @@ local hist -- the price history beside it (HistPanel)
 -- 2026-12-20).
 local histClosed = false
 
--- The look of the auction house's lists (user, 2026-12-08: not black, not
--- marble, the colour exactly): Look.lua, with the rock read off the auction
--- house frame itself.
-local function Rock()
-	local src = AuctionHouseFrame and AuctionHouseFrame.Bg
-	return src and src.GetTexture and src:GetTexture() or nil
-end
-
--- Each panel in a window frame of its own with a title, as the auction
--- house's (user, 2026-12-08), its content in an inset as the game's lists:
--- p.shell is shown and hidden, p stays shown inside it.
-local SHELL_GAP = -5 -- frames edge to edge (user, 2026-12-08): measured, 14 left ~19 of empty space
+-- Each panel in a window of its own with a title (Look.lua), its content in a
+-- frame inside: p.shell is shown and hidden, p stays shown inside it.
+local SHELL_GAP = ns.SHELL_GAP -- no empty space between them (user, 2026-12-08)
 -- One group only (stacks; gear with only exact ones or only other variants):
 -- both panels half as tall (user, 2026-12-08: the lower half stood empty).
 local half = false
@@ -177,7 +171,7 @@ local SetHalf, PanelHeight, HistHeight, ArrangeHist -- below
 -- key: where Move.lua keeps its place once it is dragged loose.
 local function Shell(p, anchor, width, title, key)
 	local a = anchor.shell or anchor -- the window, or the frame on its right
-	local shell = ns.AHShell(a, title, Rock())
+	local shell = ns.AHShell(a, title)
 	-- As tall as the auction house window (user, 2026-12-08).
 	-- Beside the window: as tall as it. The history: where ArrangeHist
 	-- finds room for it.
@@ -194,7 +188,7 @@ local function Shell(p, anchor, width, title, key)
 	Attach()
 	shell:SetWidth(width + ns.SHELL_L + ns.SHELL_R)
 	p:SetParent(shell)
-	ns.AHInset(p, shell, Rock())
+	ns.AHInset(p, shell)
 	p.shell = shell
 	shell:Hide()
 	if ns.MoveShell then
@@ -355,11 +349,11 @@ function ArrangeHist()
 	end
 	local lb = low:GetBottom()
 	if lb then
-		local ut = lb + 2 + (s.loose and 0 or (top - ft))
+		local ut = lb - SHELL_GAP + (s.loose and 0 or (top - ft))
 		if sl + hw <= W and ut - hh >= 0 and Clear(sl, sl + hw, ut, ut - hh, bags) then
 			Move()
 			hs:ClearAllPoints()
-			hs:SetPoint("TOPLEFT", low, "BOTTOMLEFT", 0, 2)
+			hs:SetPoint("TOPLEFT", low, "BOTTOMLEFT", 0, -SHELL_GAP)
 			return
 		end
 	end
@@ -385,7 +379,11 @@ local function Take(p, kind, used)
 	if not s then
 		s = p:CreateFontString(nil, "OVERLAY", FONTS[kind])
 		s:SetJustifyH((kind == "head" or kind == "label") and "LEFT" or "RIGHT")
-		if kind == "head" then s:SetWidth(PANEL_W - 2 * PAD) end
+		if kind == "head" then
+			ns.Look.Big(s)
+			s:SetWidth(PANEL_W - 2 * PAD)
+			s:SetTextColor(unpack(ns.Look.GOLD))
+		end
 		if kind == "c" then s:SetWidth(COL_C) end
 		if kind == "s" then s:SetWidth(COL_S) end
 		if kind == "g" then s:SetWidth(COL_G) end
@@ -426,12 +424,16 @@ end
 -- Which price is put in (user, 2026-12-09): one step under the median (as
 -- before), the lowest, or one step under the lowest (as the Min button: the
 -- lowest itself when it is yours); and the median itself (user, 2026-12-15).
+-- The lowest is the cheapest on sale, dumps too (user, 2026-12-28: 1g 50s was
+-- called the lowest with 69s on top of the list); a step under the lowest
+-- that is not a dump is a choice of its own.
 -- Listed from the cheapest up. For the whole account:
 -- AuctionHouseAssistantGlobal.ahPriceMode. Chosen with the radio buttons under the
 -- panel.
 local MODES = {
 	{ "underLow", "Lowest, a step under" },
 	{ "low", "Lowest" },
+	{ "underNormal", "Lowest normal, a step under" },
 	{ "median", "Median, a step under" },
 	{ "atMedian", "Median" },
 }
@@ -443,11 +445,14 @@ local function PriceMode()
 	return "median"
 end
 
--- What a mode puts in. low: the lowest that is not a dump (as the panel's
--- "Lowest"); lowOwn: it is yours (then not undercut). Nil: no such price.
-local function ModePrice(mode, median, low, lowOwn)
+-- What a mode puts in. p: { median, low = the cheapest on sale, lowOwn = it
+-- is yours (then not undercut), normal = the lowest that is not a dump (as
+-- the panel's "Lowest normal"), normalOwn }. Nil: no such price.
+local function ModePrice(mode, p)
+	local median, low, lowOwn = p.median, p.low, p.lowOwn
 	if mode == "low" then return low and low > 0 and low or nil end
-	if mode == "underLow" then
+	if mode == "underNormal" then low, lowOwn = p.normal, p.normalOwn end
+	if mode == "underLow" or mode == "underNormal" then
 		if not (low and low > 0) then return nil end
 		return lowOwn and low or Under(low)
 	end
@@ -461,12 +466,13 @@ local function ModePrice(mode, median, low, lowOwn)
 end
 
 -- Without a lowest: by the median.
-local function AutoPrice(owner, full, itemID, median, low, lowOwn)
+local function AutoPrice(owner, full, itemID, p)
+	local median = p.median
 	if auto[owner] or not (full and itemID and median and median > 0) then return end
 	-- Results of the item in the frame, not of the one before it.
 	if ItemIDOf(owner) ~= itemID then return end
 	auto[owner] = true
-	local v = ModePrice(PriceMode(), median, low, lowOwn) or Under(median)
+	local v = ModePrice(PriceMode(), p) or Under(median)
 	if owner.PriceInput:GetAmount() ~= v then SetPrice(owner, v) end
 end
 
@@ -512,7 +518,7 @@ local function Columns(p, blocks, labelW, valueL)
 				local t = p.vlines[n]
 				if not t then
 					t = p:CreateTexture(nil, "ARTWORK")
-					t:SetColorTexture(1, 0.82, 0, 0.25)
+					t:SetColorTexture(unpack(ns.Look.DIM))
 					t:SetWidth(1)
 					p.vlines[n] = t
 				end
@@ -592,7 +598,7 @@ local function ShowPanel(owner, entries)
 					local n = Take(p, "value", used)
 					n:SetFontObject(NUM_FONT) -- as the copper sums' digits
 					n:SetText(e.count)
-					n:SetTextColor(1, 0.82, 0)
+					n:SetTextColor(unpack(ns.Look.GOLD))
 					local right = -PAD
 					n:SetPoint("TOPRIGHT", right, y)
 					local x = Take(p, "value", used)
@@ -600,7 +606,7 @@ local function ShowPanel(owner, entries)
 					x:SetText("00") -- two copper digits wide
 					local digits = x:GetStringWidth()
 					x:SetText("x")
-					x:SetTextColor(1, 0.82, 0)
+					x:SetTextColor(unpack(ns.Look.GOLD))
 					local xr = -PAD - CoinW(x) - (digits - x:GetStringWidth()) / 2
 					xr = math.min(xr, right - n:GetStringWidth() - 3)
 					x:SetPoint("TOPRIGHT", xr, y)
@@ -937,7 +943,7 @@ local function GetEntry(i)
 	return idx and C_AuctionHouse.GetItemSearchResultInfo(key, idx) or nil
 end
 
--- The lowest that is not a dump, as the panel's Min goes by: of the exact
+-- The lowest that is not a dump, as the panel's "Lowest normal": of the exact
 -- ones, else of the alike, else of the other variants.
 local function GearLow()
 	local low
@@ -1006,8 +1012,9 @@ local RED = { 1, 0.25, 0.25 }
 -- a red row of their own, and Lowest is then the first one above them (user, 2026-12-07).
 -- head: its name; count: how many, on the right as "x14" (user,
 -- 2026-12-20: the number in the prices' column, not in the name).
--- Returns the lowest, the median, and your price against the lowest (for
--- "Your markup", MarkupBox).
+-- Returns the lowest that is not a dump, the median, your price against the
+-- cheapest of all (for "Your markup", MarkupBox), and the prices to put in
+-- (ModePrice).
 local function Group(e, head, count, prices, own, median, price)
 	e[#e + 1] = { head = head, count = count }
 	if not prices[1] then return end
@@ -1024,7 +1031,9 @@ local function Group(e, head, count, prices, own, median, price)
 	-- Its prices to put in: in "Price put in", by each choice (user,
 	-- 2026-12-20: the two places said the same); yours against the lowest
 	-- under them, in "Your markup".
-	return low, median, Versus(price, low)
+	local first = prices[1]
+	return low, median, Versus(price, first),
+		{ median = median, low = first, lowOwn = own[first], normal = low, normalOwn = low and own[low] }
 end
 
 -- ------------------------------------------------------------ price history
@@ -1038,6 +1047,10 @@ end
 -- those with its main stat (since 2026-12-25; not in older ones).
 local REPLACE_WITHIN = 3600 -- seconds
 
+local function House()
+	return (GetRealmName() or "?") .. "|" .. (UnitFactionGroup("player") or "?")
+end
+
 local function HistoryOf(key, create)
 	if type(AuctionHouseAssistantGlobal) ~= "table" then
 		if not create then return nil end
@@ -1049,7 +1062,7 @@ local function HistoryOf(key, create)
 		all = {}
 		AuctionHouseAssistantGlobal.ahHistory = all
 	end
-	local house = (GetRealmName() or "?") .. "|" .. (UnitFactionGroup("player") or "?")
+	local house = House()
 	local items = all[house]
 	if not items then
 		if not create then return nil end
@@ -1084,13 +1097,536 @@ local function Record(key, groups)
 	if BagAssistant_Refresh then pcall(BagAssistant_Refresh) end
 end
 
+-- ------------------------------------------------------------ the whole auction house
+-- Opening the auction house asks for all its auctions in one request (user,
+-- 2026-12-28), and from them comes for every item: its lowest price, its
+-- median, and how many are on sale at just those prices. One cheap piece can
+-- be an accident, twenty are the price. The game answers such a request once
+-- in 15 minutes. Auctionator's own scan has only a lowest and a total.
+-- Kept per house, the last request only: AuctionHouseAssistantGlobal.scan
+-- [house] = { t = time, items = { [key] = "low:how many:median:how many" } }.
+-- key: the item's id; of weapons and armour "id:name", a suffix is an item of
+-- its own. Here the median is a price somebody asks, not halfway between two.
+local ASK_EVERY = 15 * 60 -- seconds
+-- The first request in a long time is often not answered at all; the next one,
+-- after three minutes, is (the old AuctionAssistant's scans, 2026-12-12). An
+-- answer takes 10 to 20 seconds, up to 90.
+local ASK_AGAIN = 3 * 60 + 1
+local SLICE = 6 -- milliseconds of a frame for the reading
+
+local function IsGear(id)
+	local class = select(6, C_Item.GetItemInfoInstant(id))
+	return class == 2 or class == 4
+end
+
+local function BookKey(id, link)
+	if not IsGear(id) then return tostring(id) end
+	local name = link and NameOf(link)
+	if not name or name == "" then name = C_Item.GetItemNameByID and C_Item.GetItemNameByID(id) end
+	return name and name ~= "" and id .. ":" .. name or nil
+end
+
+-- at: { [price] = how many }
+local function Entry(at)
+	local prices, units = {}, 0
+	for p, n in pairs(at) do
+		prices[#prices + 1] = p
+		units = units + n
+	end
+	if units == 0 then return nil end
+	table.sort(prices)
+	local seen, median = 0, nil
+	for _, p in ipairs(prices) do
+		seen = seen + at[p]
+		if seen * 2 >= units then median = p break end
+	end
+	-- not %d: the game's stops with an error above 2147483647 copper, and somebody
+	-- asks more (2026-12-28: one such auction, and none of the prices was kept)
+	return ("%.0f:%.0f:%.0f:%.0f"):format(prices[1], at[prices[1]], median, at[median])
+end
+
+local function Book()
+	local all = type(AuctionHouseAssistantGlobal) == "table" and AuctionHouseAssistantGlobal.scan
+	local book = type(all) == "table" and all[House()]
+	return type(book) == "table" and type(book.items) == "table" and book.items or nil
+end
+
+-- low, how many at it, median, how many at it; nil: not in the last request
+local function FromBook(id, link)
+	local items = Book()
+	local key = items and BookKey(id, link)
+	local low, nLow, median, nMedian = (key and items[key] or ""):match("^(%d+):(%d+):(%d+):(%d+)$")
+	if low then return tonumber(low), tonumber(nLow), tonumber(median), tonumber(nMedian) end
+end
+
+-- A full look at an item in Sell is newer than the last request.
+local function Look(id, link, at)
+	local items = Book()
+	local key = items and BookKey(id, link)
+	if key then items[key] = Entry(at) end
+end
+
+if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
+	local waiting, reading = false, false
+	local had = 0 -- auctions in the answer read last
+	local done, said = 0, true -- the share of it read; told of in the chat
+	local Progress -- of the searches one by one, below
+	local settled = {} -- [id]: has its price, or none to be had, this opening
+	-- what became of the last request, to be seen in the saved file: when it was
+	-- asked and answered, how many auctions, how many read, how it ended
+	local function Note(key, value)
+		local g = AuctionHouseAssistantGlobal
+		if key == "asked" or type(g.scanNote) ~= "table" then
+			local before = g.scanNote -- the one before it stays too
+			if type(before) == "table" then before.before = nil end
+			g.scanNote = { before = before }
+		end
+		g.scanNote[key] = value
+	end
+
+	-- 33000 items: put together a few a frame, the game does not stop for it.
+	-- turn: a later one does away with one still at it.
+	local turn = 0
+	local Kept
+	-- less: ids of gear some of whose auctions had no name, and are left out
+	local function Done(all, count, less)
+		turn = turn + 1
+		local mine, items, key = turn, {}, nil
+		local keys = {}
+		for k in pairs(all) do keys[#keys + 1] = k end
+		local n = 0
+		local function Some()
+			if mine ~= turn then return end
+			local till = debugprofilestop() + SLICE
+			while n < #keys do
+				n = n + 1
+				key = keys[n]
+				if all[key] then items[key] = Entry(all[key]) end
+				if n % 50 == 0 and debugprofilestop() > till then return C_Timer.After(0, Some) end
+			end
+			Kept(items, count, less)
+		end
+		Some()
+	end
+	function Kept(items, count, less)
+		local g = AuctionHouseAssistantGlobal
+		Note("read", count)
+		if count == 0 or not next(items) then return Note("ended", "nothing read") end
+		Note("ended", "kept")
+		g.scan = type(g.scan) == "table" and g.scan or {}
+		-- gear the answer had no name for: the prices searched for stay
+		local old, at = g.scan[House()], {}
+		local when = type(old) == "table" and type(old.at) == "table" and old.at or {}
+		for key, entry in pairs(type(old) == "table" and type(old.items) == "table" and old.items or {}) do
+			local id = tonumber(key:match("^%d+"))
+			if not items[key] and settled[id] and when[id] then items[key], at[id] = entry, when[id] end
+		end
+		g.scan[House()] = { t = time(), items = items, at = at, less = less }
+		if not said then
+			said = true
+			local n = 0
+			for _ in pairs(items) do n = n + 1 end
+			if DEFAULT_CHAT_FRAME then
+				DEFAULT_CHAT_FRAME:AddMessage(("|cffffd100Auction House Assistant|r: median prices of %d items."):format(n))
+			end
+		end
+		if BagAssistant_Refresh then pcall(BagAssistant_Refresh) end
+		if RecipeAssistant_PricesChanged then pcall(RecipeAssistant_PricesChanged) end
+	end
+
+	local Read
+	local again = 0 -- begun anew so many times
+	function Read()
+		local total = C_AuctionHouse.GetNumReplicateItems()
+		local all, count, later, asked, was = {}, 0, {}, {}, {} -- was: asked for before this pass
+		had, done, said = total, 0, false
+		Note("answered", time())
+		Note("auctions", total)
+		-- one auction; false: its name is not there yet
+		local function One(i)
+			local _, _, n, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id = C_AuctionHouse.GetReplicateItemInfo(i)
+			if not (id and n and n > 0 and buyout and buyout > 0) then return end
+			local key
+			if IsGear(id) then
+				local name = NameOf(C_AuctionHouse.GetReplicateItemLink(i))
+				if not name or name == "" then
+					if not asked[id] then
+						asked[id] = true
+						C_Item.RequestLoadItemDataByID(id)
+					end
+					return false
+				end
+				key = id .. ":" .. name
+			else
+				key = tostring(id)
+			end
+			local at = all[key]
+			if not at then
+				at = {}
+				all[key] = at
+			end
+			local price = math.floor(buyout / n + 0.5)
+			at[price] = (at[price] or 0) + n
+			count = count + 1
+		end
+		local list, at, tries = nil, 0, 0 -- list nil: the first pass, all of them
+		local Step
+		local function Slice()
+			local now = C_AuctionHouse.GetNumReplicateItems()
+			if now ~= total then
+				Note("changed", now)
+				Note("at", list and total or at)
+				if now > 0 and again < 10 then
+					-- it comes in parts, or anew: from the start, in a moment
+					again = again + 1
+					C_Timer.After(0.5, function()
+						if C_AuctionHouse.GetNumReplicateItems() > 0 then Read() else
+							reading = false
+							Note("ended", "gone")
+						end
+					end)
+					return
+				end
+				-- gone, the auction house shut: all were read once, only some gear
+				-- has no name yet; that gear is left out, some of it would be wrong
+				if list then
+					for key in pairs(all) do
+						local id = tonumber(key:match("^%d+"))
+						if asked[id] or was[id] then all[key] = nil end
+					end
+					for id in pairs(asked) do was[id] = true end
+					Done(all, count, was)
+				else
+					Note("ended", "gone")
+				end
+				return true
+			end
+			local till = debugprofilestop() + SLICE
+			local last = list and #list or total
+			while at < last do
+				at = at + 1
+				local i = list and list[at] or at - 1 -- counted from 0
+				if One(i) == false then later[#later + 1] = i end
+				if at % 50 == 0 and debugprofilestop() > till then
+					if not list then done = at / last end
+					C_Timer.After(0, Step)
+					return
+				end
+			end
+			-- the gear without a name yet: again a little later, for half a minute;
+			-- the rest is shown meanwhile
+			tries = tries + 1
+			Note("unnamed", #later)
+			if later[1] and tries == 1 then Done(all, count, asked) end
+			if later[1] and tries < 30 then
+				list, later, at = later, {}, 0
+				was, asked = asked, {}
+				C_Timer.After(1, Step)
+				return
+			end
+			Done(all, count, asked)
+			return true
+		end
+		Step = function()
+			local ok, over = pcall(Slice)
+			if not ok then
+				Note("ended", tostring(over))
+				Report("The auction house's prices", over)
+			end
+			if not ok or over then reading = false end
+		end
+		reading = true
+		Step()
+	end
+
+	-- asked by us or by another addon (Auctionator's full scan), the answer is
+	-- the same, and so is the wait before the next one
+	hooksecurefunc(C_AuctionHouse, "ReplicateItems", function()
+		waiting = true
+		AuctionHouseAssistantGlobal.lastReplicate = time()
+		Note("asked", time())
+	end)
+	local function Open() return AuctionHouseFrame and AuctionHouseFrame:IsShown() end
+	-- What goes on, for the windows that show the median (user, 2026-12-28: "how
+	-- am I to know that anything is going on?"):
+	-- "reading", share; "asking", seconds so far; "kept", when, and seconds to the
+	-- next request while the auction house is open; "wait", seconds; "closed".
+	function AuctionHouseAssistant_ScanState()
+		if reading and not said then return "reading", done end
+		local g = type(AuctionHouseAssistantGlobal) == "table" and AuctionHouseAssistantGlobal or {}
+		local note = type(g.scanNote) == "table" and g.scanNote or {}
+		local since = time() - (tonumber(g.lastReplicate) or 0)
+		local n, all = Progress()
+		if n and n < all and Open() then return "searching", n, all end
+		if waiting and Open() then return "asking", since end
+		local left = Open() and math.max(0, (note.answered and ASK_EVERY or ASK_AGAIN) - since) or nil
+		local book = type(g.scan) == "table" and g.scan[House()]
+		local at = type(book) == "table" and math.max(book.t or 0, book.s or 0) or 0
+		if at > 0 then return "kept", at, left end
+		if left then return "wait", left end
+		return "closed"
+	end
+
+	-- One item at a time (user, 2026-12-28: the median without the wait for the
+	-- whole auction house): the ones a window of ours shows, from its top down,
+	-- each searched for as Sell does; the answer has all its auctions. The game
+	-- takes 100 searches a minute. Only while that window is shown, and not
+	-- while you sell, buy or cancel: those need the same line to the server.
+	local QUERY_GAP, QUERY_WAIT = 0.65, 5 -- seconds; of one nobody sells there is often no answer
+	local PAINT_EVERY = 3
+	local MAX_PAGES = 20
+	local wants = {} -- { ids, still }: the open recipe, then the list
+	local flight -- the one asked for: { id, key, gear, t, pages }
+	local failed, unknown = {}, nil
+	local lastSent, lastPaint, changed = 0, 0, false
+	local BUSY_FRAMES = { "AuctionatorSellingFrame", "AuctionatorCancellingFrame", "AuctionatorBuyItemFrame",
+		"AuctionatorBuyCommodityFrame" }
+	local function Busy()
+		local AH = AuctionHouseFrame
+		for _, frame in ipairs({ AH.ItemSellFrame or false, AH.CommoditiesSellFrame or false, AH.ItemBuyFrame or false,
+			AH.CommoditiesBuyFrame or false }) do
+			if frame and frame:IsVisible() then return true end
+		end
+		for _, name in ipairs(BUSY_FRAMES) do
+			if _G[name] and _G[name]:IsVisible() then return true end
+		end
+	end
+	local function BookNow()
+		local g = AuctionHouseAssistantGlobal
+		g.scan = type(g.scan) == "table" and g.scan or {}
+		local book = g.scan[House()]
+		if type(book) ~= "table" or type(book.items) ~= "table" then
+			book = { items = {} }
+			g.scan[House()] = book
+		end
+		book.at = type(book.at) == "table" and book.at or {} -- [id] = when searched for
+		return book
+	end
+	-- Once an opening: a price that gets old meanwhile is not looked for again, the
+	-- next answer of the whole house brings it (user, 2026-12-28: "why does the
+	-- number go up and down?").
+	local function Fresh(id)
+		if settled[id] then return true end
+		local book = BookNow()
+		local now = time()
+		-- not in the whole answer: nobody sells it (user, 2026-12-28: "257 / 386,
+		-- where are the rest?": each of those was waited for, twice)
+		if now - (book.at[id] or 0) < ASK_EVERY or book.t and now - book.t < ASK_EVERY
+			and (FromBook(id) ~= nil or type(book.less) == "table" and not book.less[id]) then settled[id] = true end
+		return settled[id]
+	end
+	local function Next()
+		for try = 1, 2 do
+			for i = 1, 2 do
+				local w = wants[i]
+				if w and w.still() then
+					for _, id in ipairs(w.ids) do
+						if not Fresh(id) and (failed[id] or 0) < try then return id end
+					end
+				end
+			end
+		end
+	end
+	function Progress()
+		local w = wants[2]
+		if not (w and w.still()) then return nil end
+		local n = 0
+		for _, id in ipairs(w.ids) do
+			if Fresh(id) or failed[id] then n = n + 1 end
+		end
+		return n, #w.ids
+	end
+	local function Paint(all)
+		changed, lastPaint = false, GetTime()
+		if RecipeAssistant_PricesChanged then pcall(RecipeAssistant_PricesChanged) end
+		if all and BagAssistant_Refresh then pcall(BagAssistant_Refresh) end
+	end
+	local function Failed(id)
+		failed[id] = (failed[id] or 0) + 1
+		if failed[id] >= 2 then settled[id] = true end
+		flight, unknown = nil, nil
+	end
+	local function Send(id)
+		local gear = IsGear(id)
+		-- gear: level 0 is all of its levels and suffixes
+		local key = gear and { itemID = id, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 }
+			or C_AuctionHouse.MakeItemKey(id)
+		-- not known yet, the search would be dropped; asking for it loads it
+		if not C_AuctionHouse.GetItemKeyInfo(key) then
+			if not unknown or unknown.id ~= id then unknown = { id = id, t = GetTime() }
+			elseif GetTime() - unknown.t > 3 then Failed(id) end
+			return
+		end
+		unknown = nil
+		lastSent = GetTime()
+		flight = { id = id, key = key, gear = gear, t = lastSent, pages = 0 }
+		local by = { { sortOrder = gear and 4 or 0, reverseSort = false } } -- by buyout; by price
+		if gear then C_AuctionHouse.SendSellSearchQuery(key, by, true)
+		else C_AuctionHouse.SendSearchQuery(key, by, true) end
+	end
+	-- an answer, or a part of it, about the one asked for
+	local function Take(commodity)
+		local id, key = flight.id, flight.key
+		local n, full
+		if commodity then
+			n, full = C_AuctionHouse.GetNumCommoditySearchResults(id), C_AuctionHouse.HasFullCommoditySearchResults(id)
+		else
+			n, full = C_AuctionHouse.GetNumItemSearchResults(key), C_AuctionHouse.HasFullItemSearchResults(key)
+		end
+		n = n or 0
+		if n == 0 then return Failed(id) end -- said sometimes of one that is on sale: once more
+		if not full then
+			flight.pages, flight.t = flight.pages + 1, GetTime()
+			-- a median of the cheapest ones alone would be wrong
+			if flight.pages > MAX_PAGES then failed[id] = 1 return Failed(id) end
+			if commodity then C_AuctionHouse.RequestMoreCommoditySearchResults(id)
+			else C_AuctionHouse.RequestMoreItemSearchResults(key) end
+			return
+		end
+		local sold = {}
+		for i = 1, n do
+			local r, price, book
+			if commodity then
+				r = C_AuctionHouse.GetCommoditySearchResultInfo(id, i)
+				price = r and r.unitPrice
+			else
+				r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
+				price = r and r.buyoutAmount
+			end
+			book = r and BookKey(id, r.itemLink)
+			if book and price and price > 0 and (r.quantity or 0) > 0 then
+				sold[book] = sold[book] or {}
+				sold[book][price] = (sold[book][price] or 0) + r.quantity
+			end
+		end
+		if not next(sold) then return Failed(id) end
+		local book = BookNow()
+		for name, at in pairs(sold) do book.items[name] = Entry(at) end
+		book.at[id], book.s = time(), time()
+		flight, changed = nil, true
+		AuctionHouseAssistantGlobal.searched = (tonumber(AuctionHouseAssistantGlobal.searched) or 0) + 1
+	end
+	local function Step()
+		local now = GetTime()
+		if flight and now - flight.t > QUERY_WAIT then Failed(flight.id) end
+		if changed and now - lastPaint >= PAINT_EVERY then Paint() end
+		if flight or now - lastSent < QUERY_GAP or Busy() then return end
+		local id = Next()
+		if not id then
+			if changed then Paint(true) end
+			return
+		end
+		local ready = C_AuctionHouse.IsThrottledMessageSystemReady
+		if ready and not ready() then return end
+		Send(id)
+	end
+	-- ids: the items, the most wanted first; still(): is their window shown;
+	-- first: before all others (the recipe that is open)
+	function AuctionHouseAssistant_Search(ids, still, first)
+		wants[first and 1 or 2] = { ids = ids, still = still }
+	end
+	do
+		local opening = 0
+		local s = CreateFrame("Frame")
+		for _, event in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ITEM_SEARCH_RESULTS_UPDATED",
+			"ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_ADDED" }) do
+			pcall(s.RegisterEvent, s, event)
+		end
+		s:SetScript("OnEvent", function(_, event, what)
+			if event == "AUCTION_HOUSE_SHOW" then
+				opening = opening + 1
+				local mine = opening
+				failed, flight, unknown, settled = {}, nil, nil, {}
+				local function Tick()
+					if mine ~= opening or not Open() then return end
+					local ok, err = pcall(Step)
+					if not ok then return Report("Searching for the prices", err) end
+					C_Timer.After(0.2, Tick)
+				end
+				C_Timer.After(1, Tick)
+			elseif event == "AUCTION_HOUSE_CLOSED" then
+				opening, flight = opening + 1, nil
+				if changed then Paint(true) end
+			elseif flight then
+				local commodity = type(what) == "number"
+				local id = commodity and what or type(what) == "table" and what.itemID
+				if id ~= flight.id then return end
+				local ok, err = pcall(Take, commodity)
+				if not ok then
+					settled[flight.id], flight = true, nil
+					Report("Reading the prices", err)
+				end
+			end
+		end)
+	end
+
+	-- Asks when it is time to: 15 minutes after the last one that was answered,
+	-- three after one that was not. An answer still there and not kept is read
+	-- without asking; not one that is only coming in: its event comes at its end.
+	local function Ask()
+		if reading or not Open() then return end
+		if waiting then Note("there", C_AuctionHouse.GetNumReplicateItems()) end -- come in so far, no event yet
+		local note = AuctionHouseAssistantGlobal.scanNote
+		note = type(note) == "table" and note or {}
+		if not waiting and note.ended ~= "kept" and C_AuctionHouse.GetNumReplicateItems() > had then
+			again = 0
+			return Read()
+		end
+		local last = tonumber(AuctionHouseAssistantGlobal.lastReplicate) or 0
+		if time() - last < (note.answered and ASK_EVERY or ASK_AGAIN) then return end
+		-- the game drops what is asked while it is busy with another request
+		local ready = C_AuctionHouse.IsThrottledMessageSystemReady
+		if ready and not ready() then return C_Timer.After(0.5, Ask) end
+		local ok, err = pcall(C_AuctionHouse.ReplicateItems)
+		if not ok then Report("Asking for the auction house's prices", err) end
+	end
+
+	local f = CreateFrame("Frame")
+	local BUSY = "AUCTION_HOUSE_THROTTLED_MESSAGE_"
+	for _, event in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE",
+		BUSY .. "DROPPED", BUSY .. "QUEUED", BUSY .. "SENT", BUSY .. "RESPONSE_RECEIVED" }) do pcall(f.RegisterEvent, f, event) end
+	local opening = 0
+	f:SetScript("OnEvent", function(_, event)
+		if event == "AUCTION_HOUSE_SHOW" then
+			opening = opening + 1
+			local mine = opening
+			-- a little later, before Auctionator starts its own; then again and
+			-- again while it is open, for when the 15 minutes are over
+			local function Tick()
+				if mine ~= opening or not Open() then return end
+				Ask()
+				C_Timer.After(30, Tick)
+			end
+			C_Timer.After(0.5, Tick)
+		elseif event == "AUCTION_HOUSE_CLOSED" then
+			opening = opening + 1
+			if waiting or reading then Note("shut", time()) end
+		elseif event ~= "REPLICATE_ITEM_LIST_UPDATE" then
+			if waiting then
+				local what, note = event:sub(#BUSY + 1):lower(), AuctionHouseAssistantGlobal.scanNote
+				Note(what, (type(note) == "table" and note[what] or 0) + 1)
+			end
+		else
+			local n = C_AuctionHouse.GetNumReplicateItems()
+			if waiting then Note("told", n) end
+			if not reading and n > (waiting and 0 or had) then
+				-- or the same answer has grown since it was read
+				waiting, again = false, 0
+				Read()
+			end
+		end
+	end)
+end
+
 -- The price of one, for the bags and item tooltips (user, 2026-12-21: "our
 -- median minus one copper from the last scan"): the median of the item's
 -- last look in Sell, less 1 copper; gear: of the ones exactly like it, else
 -- of the ones with its main stat, else of the other variants. No look, or
 -- nobody sold it then: nil. Second value: the lowest of that same look, less
 -- 1 copper (the tooltip's first price; user, 2026-12-26), nil when unknown;
--- third: that lowest itself.
+-- third: that lowest itself. Both of the last request of the whole house when
+-- the item is in it, and then the fourth and fifth: how many are on sale at the
+-- lowest, and at the median (user, 2026-12-28).
 local function LastMedian(h)
 	local snap = type(h) == "table" and h[#h]
 	if type(snap) ~= "table" then return nil end
@@ -1106,6 +1642,8 @@ end
 function AuctionHouseAssistant_Price(id, link)
 	id = tonumber(id) or (link and tonumber(link:match("item:(%d+)")))
 	if not id then return nil end
+	local bLow, nLow, bMedian, nMedian = FromBook(id, link)
+	if bLow then return math.max(1, bMedian - 1), math.max(1, bLow - 1), bLow, nLow, nMedian end
 	local m, low = LastMedian(HistoryOf("c:" .. id))
 	if not m then m, low = LastMedian(HistoryOf("i:" .. id)) end
 	if not m and link then
@@ -1118,8 +1656,7 @@ function AuctionHouseAssistant_Price(id, link)
 				-- the level read another way: the newest look of that name
 				local prefix = ("g:%d:%s:"):format(id, name)
 				local all = AuctionHouseAssistantGlobal and AuctionHouseAssistantGlobal.ahHistory
-				local items = type(all) == "table"
-					and all[(GetRealmName() or "?") .. "|" .. (UnitFactionGroup("player") or "?")]
+				local items = type(all) == "table" and all[House()]
 				local newest = 0
 				for key, h in pairs(type(items) == "table" and items or {}) do
 					local snap = type(h) == "table" and h[#h]
@@ -1172,7 +1709,7 @@ end
 
 local function Grid(f, point)
 	local t = f:CreateTexture(nil, "BACKGROUND")
-	t:SetColorTexture(1, 1, 1, 0.12)
+	t:SetColorTexture(unpack(ns.Look.DIM))
 	t:SetHeight(1)
 	t:SetPoint(point .. "LEFT")
 	t:SetPoint(point .. "RIGHT")
@@ -1234,7 +1771,7 @@ end
 -- group's numbers level with its chart, a line between): the groups share
 -- the window's height; group i's heading at tops[i], a divider between
 -- groups at dividers[i]. The charts' price plots take what is left.
-local LINE_H = 14 -- a GameFontNormal heading
+local LINE_H = 16 -- a heading (ns.Look.HEAD)
 local SECTION_GAP = 20 -- between groups, the divider in its middle
 local function Layout(n)
 	local total = InsetHeight()
@@ -1254,8 +1791,8 @@ local function Layout(n)
 	return L
 end
 
--- A thin gold line fading out at both ends.
-local GOLD, CLEAR = { 1, 0.82, 0, 0.75 }, { 1, 0.82, 0, 0 }
+-- A thin line fading out at both ends.
+local BRIGHT, CLEAR = { 0.12, 0.22, 0.25, 1 }, { 0.12, 0.22, 0.25, 0 }
 local function Fade(t, a, b)
 	t:SetColorTexture(1, 1, 1, 1)
 	if CreateColor and t.SetGradient then
@@ -1266,7 +1803,7 @@ local function Fade(t, a, b)
 	if t.SetGradientAlpha then
 		t:SetGradientAlpha("HORIZONTAL", a[1], a[2], a[3], a[4], b[1], b[2], b[3], b[4])
 	else
-		t:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.5)
+		t:SetColorTexture(BRIGHT[1], BRIGHT[2], BRIGHT[3], 0.5)
 	end
 end
 
@@ -1279,8 +1816,8 @@ local function NewDivider(parent)
 	local r = d:CreateTexture(nil, "ARTWORK")
 	r:SetPoint("TOPLEFT", d, "TOP")
 	r:SetPoint("BOTTOMRIGHT")
-	Fade(l, CLEAR, GOLD)
-	Fade(r, GOLD, CLEAR)
+	Fade(l, CLEAR, BRIGHT)
+	Fade(r, BRIGHT, CLEAR)
 	return d
 end
 
@@ -1304,7 +1841,9 @@ local function NewChart(parent)
 	local c = CreateFrame("Frame", nil, parent)
 	c:SetWidth(HIST_W - 2 * PAD) -- the height: SizeChart
 	c.head = c:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	ns.Look.Big(c.head)
 	c.head:SetJustifyH("LEFT")
+	c.head:SetTextColor(unpack(ns.Look.GOLD))
 	c.price = CreateFrame("Frame", nil, c)
 	c.price:SetPoint("TOPLEFT")
 	c.price:SetWidth(PLOT_W)
@@ -1448,12 +1987,11 @@ local function HistPanel()
 	hist.charts = {}
 	-- An X in its title bar, over the drag strip (Move.lua).
 	local shell = hist.shell
-	local ok, x = pcall(CreateFrame, "Button", nil, shell, "UIPanelCloseButtonDefaultAnchors")
-	if not ok or not x then
-		x = CreateFrame("Button", nil, shell, "UIPanelCloseButton")
-		x:SetPoint("TOPRIGHT", shell, "TOPRIGHT", 1, 0)
-	end
+	local x = CreateFrame("Button", nil, shell, "UIPanelCloseButton")
+	x:SetSize(20, 20)
+	x:SetPoint("TOPRIGHT", shell, "TOPRIGHT", -5, -4)
 	x:SetFrameLevel(shell:GetFrameLevel() + 40)
+	ns.Look.Close(x, 2)
 	x:SetScript("OnClick", function()
 		histClosed = true
 		shell:Hide()
@@ -1529,9 +2067,9 @@ local function ShowHistory(key, names, idx)
 	ArrangeHist()
 end
 
--- The prices on the "Price put in" buttons.
-local function PutPrices(median, low, lowOwn)
-	if modeBox and modeBox.SetPrices then modeBox.SetPrices(median, low, lowOwn) end
+-- The prices on the "Price put in" buttons (ModePrice's p; nil: none).
+local function PutPrices(p)
+	if modeBox and modeBox.SetPrices then modeBox.SetPrices(p or {}) end
 end
 
 -- "Your markup": rows { label, value }; a row without a value left out.
@@ -1545,10 +2083,11 @@ local function ItemLabel()
 	local more = view.full and "" or "+"
 	local price = sell.PriceInput:GetAmount()
 	local e = {}
-	local key, names, groups, idx, autoMedian, autoLow, autoLowOwn
+	local key, names, groups, idx
+	local put = {} -- the prices to put in (ModePrice)
 	local markup -- rows of "Your markup"
 	if view.gear then
-		local eLow, eMedian, oLow, oMedian, eVs, oVs
+		local eLow, eMedian, oLow, oMedian, eVs, oVs, ePut, oPut
 		-- The first group: exactly like yours, or none is and these have its
 		-- main stat (view.near, their heading).
 		local near = view.near
@@ -1562,14 +2101,14 @@ local function ItemLabel()
 		e.layout = Layout(both and 2 or 1)
 		e[#e + 1] = { section = 1 }
 		if hasE then
-			eLow, eMedian, eVs = Group(e, near or "Exactly like yours", tostring(#view.first),
+			eLow, eMedian, eVs, ePut = Group(e, near or "Exactly like yours", tostring(#view.first),
 				firstP, firstOwn, MedianOf(firstP), price)
 		elseif not hasO then
 			e[#e + 1] = { head = "None exactly like yours" }
 		end
 		if hasO then
 			if both then e[#e + 1] = { section = 2 } end
-			oLow, oMedian, oVs = Group(e, "Other variants", #view.other .. more,
+			oLow, oMedian, oVs, oPut = Group(e, "Other variants", #view.other .. more,
 				otherP, otherOwn, MedianOf(otherP), price)
 		end
 		local t = Target()
@@ -1578,14 +2117,8 @@ local function ItemLabel()
 			key = ("g:%d:%s:%d"):format(t.itemID or 0, t.name or "", t.level or 0)
 			local first = { #view.first, eLow, eMedian }
 			groups = { near and { 0 } or first, { #view.other, oLow, oMedian }, near and first or { 0 } }
-			-- The median of the first group, else of the other variants; the
-			-- lowest likewise.
-			autoMedian = eMedian or oMedian
-			if eMedian then
-				autoLow, autoLowOwn = eLow, eLow and firstOwn[eLow]
-			else
-				autoLow, autoLowOwn = oLow, oLow and otherOwn[oLow]
-			end
+			-- The prices of the first group, else of the other variants.
+			put = eMedian and ePut or oPut or put
 			if both then
 				markup = { { near and "Vs " .. near or "Vs exactly like yours", eVs }, { "Vs other variants", oVs } }
 			else
@@ -1603,7 +2136,7 @@ local function ItemLabel()
 		SetHalf(true)
 		local low, median, vs
 		if allP[1] then
-			low, median, vs = Group(e, "On sale", #allP .. more, allP, allOwn,
+			low, median, vs, put = Group(e, "On sale", #allP .. more, allP, allOwn,
 				MedianOf(allP), price)
 		elseif view.full and view.n == 0 then
 			e[1] = { head = "Nobody sells it now" }
@@ -1611,16 +2144,21 @@ local function ItemLabel()
 		key = "i:" .. sell.listDisplayedItemKey.itemID
 		names = { "On sale" }
 		groups = { { #allP, low, median } }
-		autoMedian, autoLow, autoLowOwn = median, low, low and allOwn[low]
 		markup = { { "Vs lowest", vs } }
 	end
-	if key and view.full then Record(key, groups) end
+	if key and view.full then
+		local at = {}
+		for _, p in ipairs(view.gear and exactP or allP) do at[p] = (at[p] or 0) + 1 end
+		local t = view.gear and Target()
+		Look(sell.listDisplayedItemKey.itemID, t and t.link, at)
+		Record(key, groups)
+	end
 	ShowPanel(sell, e)
 	ShowHistory(key, names, idx)
 	-- Last: putting the price in shows the panel again with it.
-	PutPrices(autoMedian, autoLow, autoLowOwn)
+	PutPrices(put)
 	Markup(markup)
-	AutoPrice(sell, view.full, sell.listDisplayedItemKey.itemID, autoMedian, autoLow, autoLowOwn)
+	AutoPrice(sell, view.full, sell.listDisplayedItemKey.itemID, put)
 end
 
 -- Stacks: every item counts, so a stack of 12 weighs as 12 auctions of one.
@@ -1640,7 +2178,10 @@ local function CommodityLabel()
 	local key, names = "c:" .. itemID, { "On sale, price each" }
 	SetHalf(true) -- one group: half as tall
 	if units == 0 then
-		if full then Record(key, { { 0 } }) end
+		if full then
+			Look(itemID, nil, {})
+			Record(key, { { 0 } })
+		end
 		PutPrices()
 		Markup()
 		ShowPanel(cSell, full and { { head = "Nobody sells it now" } } or nil)
@@ -1667,14 +2208,19 @@ local function CommodityLabel()
 		median = math.floor((UnitAt(units / 2) + UnitAt(units / 2 + 1)) / 2 + 0.5)
 	end
 	local e = {}
-	local low, _, vs = Group(e, "On sale, price each", units .. (full and "" or "+"),
+	local low, _, vs, put = Group(e, "On sale, price each", units .. (full and "" or "+"),
 		prices, own, median, cSell.PriceInput:GetAmount())
-	if full then Record(key, { { units, low, median } }) end
+	if full then
+		local at = {}
+		for _, r in ipairs(rows) do at[r.unitPrice] = (at[r.unitPrice] or 0) + r.quantity end
+		Look(itemID, nil, at)
+		Record(key, { { units, low, median } })
+	end
 	ShowPanel(cSell, e)
 	ShowHistory(key, names)
-	PutPrices(median, low, low and own[low])
+	PutPrices(put)
 	Markup({ { "Vs lowest", vs } })
-	AutoPrice(cSell, full, itemID, median, low, low and own[low])
+	AutoPrice(cSell, full, itemID, put)
 end
 
 local function Safely(step, fn)
@@ -1692,11 +2238,11 @@ local SafeCommodityLabel = Safely("AuctionSell stacks", CommodityLabel)
 local function ModeBox()
 	if modeBox then return modeBox end
 	local shell = Panel().shell
-	local box = ns.AHShell(shell, "Price put in", Rock())
-	box:SetPoint("TOPLEFT", shell, "BOTTOMLEFT", 0, 2)
-	box:SetPoint("TOPRIGHT", shell, "BOTTOMRIGHT", 0, 2)
+	local box = ns.AHShell(shell, "Price put in")
+	box:SetPoint("TOPLEFT", shell, "BOTTOMLEFT", 0, -SHELL_GAP)
+	box:SetPoint("TOPRIGHT", shell, "BOTTOMRIGHT", 0, -SHELL_GAP)
 	local inner = CreateFrame("Frame", nil, box)
-	ns.AHInset(inner, box, Rock())
+	ns.AHInset(inner, box)
 	box.radios = {}
 	-- Each choice with its price on a button on the right (user, 2026-12-20:
 	-- the "Put in" buttons in the panel said the same twice); a click puts
@@ -1704,13 +2250,9 @@ local function ModeBox()
 	local LINE = BTN_H + 2
 	box.prices = {}
 	for i, mode in ipairs(MODES) do
-		local ok, r = pcall(CreateFrame, "CheckButton", nil, inner, "UIRadioButtonTemplate")
-		if not ok then r = CreateFrame("CheckButton", nil, inner, "UICheckButtonTemplate") end
-		r:SetSize(16, 16)
-		r:SetPoint("TOPLEFT", inner, "TOPLEFT", 6, -6 - (i - 1) * LINE - (BTN_H - 16) / 2)
-		local b = CreateFrame("Button", nil, inner, "UIPanelButtonTemplate")
-		b:SetHeight(BTN_H)
-		b:SetText("")
+		local r = ns.AHRadio(inner, 14)
+		r:SetPoint("TOPLEFT", inner, "TOPLEFT", 7, -6 - (i - 1) * LINE - (BTN_H - 14) / 2)
+		local b = ns.Look.Button(inner, 60, BTN_H, "") -- as wide as its price: SetPrices
 		b:SetPoint("RIGHT", inner, "TOPRIGHT", -6, -6 - (i - 1) * LINE - BTN_H / 2)
 		b.t = b:CreateFontString(nil, "OVERLAY", NUM_FONT)
 		b.t:SetPoint("CENTER")
@@ -1720,15 +2262,13 @@ local function ModeBox()
 		end)
 		b:Hide()
 		box.prices[i] = b
-		local t = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		local t = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 		t:SetPoint("LEFT", r, "RIGHT", 4, 0)
 		-- Short of the button: a long name cut, not under it.
 		t:SetPoint("RIGHT", b, "LEFT", -4, 0)
 		t:SetJustifyH("LEFT")
 		t:SetWordWrap(false)
 		t:SetText(mode[2])
-		if r.text then r.text:SetText("") end
-		if r.Text then r.Text:SetText("") end
 		r.mode = mode[1]
 		r:SetScript("OnClick", function(self)
 			if type(AuctionHouseAssistantGlobal) ~= "table" then AuctionHouseAssistantGlobal = {} end
@@ -1743,10 +2283,10 @@ local function ModeBox()
 	end
 	box:SetHeight(ns.SHELL_T + ns.SHELL_B + 12 + #MODES * LINE - 2)
 	-- The prices of the item in the Sell frame; none: no buttons.
-	function box.SetPrices(median, low, lowOwn)
+	function box.SetPrices(p)
 		for i, mode in ipairs(MODES) do
 			local b = box.prices[i]
-			local v = ModePrice(mode[1], median, low, lowOwn)
+			local v = ModePrice(mode[1], p)
 			if v then
 				local g, sv, c = CoinParts(v)
 				b.t:SetText((table.concat({ g or "", sv or "", c }, " "):gsub("^ +", "")))
@@ -1773,17 +2313,17 @@ end
 local function MarkupBox()
 	if markupBox then return markupBox end
 	local mb = ModeBox()
-	local box = ns.AHShell(Panel().shell, "Your markup", Rock())
-	box:SetPoint("TOPLEFT", mb, "BOTTOMLEFT", 0, 2)
-	box:SetPoint("TOPRIGHT", mb, "BOTTOMRIGHT", 0, 2)
+	local box = ns.AHShell(Panel().shell, "Your markup")
+	box:SetPoint("TOPLEFT", mb, "BOTTOMLEFT", 0, -SHELL_GAP)
+	box:SetPoint("TOPRIGHT", mb, "BOTTOMRIGHT", 0, -SHELL_GAP)
 	local inner = CreateFrame("Frame", nil, box)
-	ns.AHInset(inner, box, Rock())
+	ns.AHInset(inner, box)
 	local LINE = 18
 	box.rows = {}
 	for i = 1, 2 do
-		local l = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		local l = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 		l:SetPoint("TOPLEFT", inner, "TOPLEFT", 8, -7 - (i - 1) * LINE)
-		local v = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		local v = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 		v:SetPoint("TOPRIGHT", inner, "TOPRIGHT", -8, -7 - (i - 1) * LINE)
 		box.rows[i] = { l, v }
 	end

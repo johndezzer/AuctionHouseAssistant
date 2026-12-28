@@ -24,15 +24,15 @@ if ns.off then return end -- the old addon is on (Guard.lua)
 ns.Run(function()
 
 local CALLER = "AuctionHouseAssistant"
-local PRICE_MOVE = 0.25 -- the X: a price move this big is marked
+local PRICE_MOVE = 0.10 -- the X: a price move this big is marked (user, 2026-12-28: 10%, not 25)
 local SUPPLY_MOVE = 0.20 -- a supply move this big counts as one
 local RECENT_DAYS, BASE_DAYS, MIN_BASE = 2, 7, 2
 -- 4 days in all, the last 2 against at least 2 before them (user,
 -- 2026-12-08: 6 was too long to wait; one day of base let an item in on a
 -- single look).
 local MIN_DAYS = RECENT_DAYS + MIN_BASE
--- The list leaves out what is too cheap or too rare to mean much.
-local LIST_MIN_PRICE = 1000 -- copper: 10 silver
+-- The list leaves out what is too rare to mean much. No lowest price (user,
+-- 2026-12-28: plenty of things worth having go for less than 10 silver).
 local LIST_MIN_SUPPLY = 3 -- items on sale, on average
 -- No cap on the lists (user, 2026-12-13: "no 100 limit at all"): every item
 -- that passes the filters above is in them, the window draws only the rows
@@ -154,10 +154,11 @@ local function TrendOf(entry)
 	local up, down = Change(lo, base), Change(hi, base)
 	if not (up and down) then return nil end
 	local sNow = Avg(supply, r1, n)
-	local ds = Change(sNow, Avg(supply, b1, r1 - 1))
+	local sWas = Avg(supply, b1, r1 - 1)
+	local ds = Change(sNow, sWas)
 	-- last: the last scan alone against the base, for Recipe Assistant's grey
 	-- numbers where no move is confirmed (user, 2026-12-24)
-	local t = { supply = ds, supplyNow = sNow, base = base, span = days[n].d - days[b1].d,
+	local t = { supply = ds, supplyNow = sNow, supplyWas = sWas, base = base, span = days[n].d - days[b1].d,
 		last = Change(prices[n], base) }
 	if up >= PRICE_MOVE then
 		t.dir, t.price, t.now = 1, up, lo
@@ -344,8 +345,7 @@ local function Compute(done)
 			for j = i, last do
 				local k = keys[j]
 				local okT, t = pcall(TrendOf, d[k])
-				if okT and t and t.dir and t.now >= LIST_MIN_PRICE and t.base >= LIST_MIN_PRICE
-					and (t.supplyNow or LIST_MIN_SUPPLY) >= LIST_MIN_SUPPLY then
+				if okT and t and t.dir and (t.supplyNow or LIST_MIN_SUPPLY) >= LIST_MIN_SUPPLY then
 					t.key, t.itemID = k, ItemIDOf(k)
 					local into = t.dir == 1 and rising or falling
 					into[#into + 1] = t
@@ -385,23 +385,27 @@ local function OnDBUpdate()
 end
 
 -- ------------------------------------------------------------ the window
--- Drawn like the game's auction house list (user, 2026-12-08: not plain
--- black): the auction house's own frame (PortraitFrameTemplate), the list
--- in an inset on the frame's own background (no marble, as its list),
--- column heads as its headers (click: sort),
--- rows striped and lit as its rows, prices as its coin columns, Rising and
--- Falling as tabs under the window.
-local ROW_H, ROWS, HEAD_H = 20, 16, 19
-local W = 680
-local INSET_TOP, INSET_BOTTOM = -60, 26
+-- Drawn as all of John Dezzer's windows (user, 2026-12-28; ns.Look in
+-- Options.lua): a dark ground in a thin double frame, a head with a round
+-- icon, the tabs as words with a line under the chosen one, Rising and Falling
+-- at the left, List and Categories at the right. The list as dense as it was:
+-- column heads (click: sort), a row a line, prices in coin columns.
+local Look -- ns.Look, once the window is made
+local ROW_H, ROWS, HEAD_H = 20, 16, 22
+local W, PAD = 872, 14
+local TITLE_H, TAB_H = 72, 24 -- the head with its two lines of words; the tabs
+local LIST_TOP = TITLE_H + TAB_H + 6
+local FOOT_H = 34
 local SCROLL_W = 26 -- the scroll bar, right of the rows
-local LIST_W = W - 8 - SCROLL_W - 8
+local LIST_W = W - 2 * PAD - SCROLL_W
 -- key, heading, width (the item takes the rest), justify
 local COLS = {
 	{ key = "name", head = "Item", justify = "LEFT" },
 	{ key = "now", head = "Price now", width = 140, justify = "RIGHT" },
 	{ key = "price", head = "Price", width = 70, justify = "RIGHT" },
 	{ key = "supply", head = "Supply", width = 70, justify = "RIGHT" },
+	-- how many were on sale and are now: +100% can be 2 grown to 4 (user, 2026-12-28)
+	{ key = "count", head = "On sale", width = 130, justify = "RIGHT" },
 	{ key = "verdict", head = "Demand", width = 120, justify = "LEFT" },
 }
 do
@@ -427,11 +431,14 @@ local sortKey, sortUp -- nil: the biggest move first
 -- subcategories as boxes, or, with none, shows all of it as the list (drill).
 local mode = "list"
 local drill -- in categories: the box shown whole as the list, or nil
-local VIEW_H = ROWS * ROW_H -- the area the rows or boxes are drawn in
+local VIEW_H = ROWS * ROW_H -- the area the rows are drawn in
+-- The boxes have no column heads over them and take their place too (user,
+-- 2026-12-28: heads of a table where there is no table).
+local GRID_H = VIEW_H + HEAD_H + 3
 local BOX_COLS, BOX_SHOWN, BOX_GAP = 3, 2, 4 -- boxes a row, rows in view
 local BOX_W = math.floor((LIST_W - (BOX_COLS - 1) * BOX_GAP) / BOX_COLS)
-local BOX_H = math.floor((VIEW_H - (BOX_SHOWN - 1) * BOX_GAP) / BOX_SHOWN)
-local BOX_HEAD_H, BOX_ITEM_H = 20, 26
+local BOX_H = math.floor((GRID_H - (BOX_SHOWN - 1) * BOX_GAP) / BOX_SHOWN)
+local BOX_HEAD_H, BOX_ITEM_H = 20, 29
 local BOX_ITEMS = 4 -- items shown in a box; the rest: "+N more", a click
 
 local ICON = {
@@ -447,11 +454,6 @@ local function CoinParts(c)
 	return g > 0 and (g .. ICON.g) or nil,
 		(g > 0 or s > 0) and (s .. ICON.s) or nil,
 		k .. ICON.c
-end
-
-local function Short(c)
-	if BagAssistant_Short then return BagAssistant_Short(math.floor(c + 0.5)) end
-	return tostring(math.floor(c + 0.5))
 end
 
 local function HasAtlas(name)
@@ -487,20 +489,23 @@ local function Cell(row, col, font)
 	return s
 end
 
+-- Light on what is under the mouse.
+local function Highlight(f)
+	Look.Hover(f)
+end
+
 local function NewRow(i)
 	local r = CreateFrame("Button", nil, win.list)
 	r:SetSize(LIST_W, ROW_H)
 	r:SetPoint("TOPLEFT", win.list, "TOPLEFT", 0, -(i - 1) * ROW_H)
 	r.stripe = r:CreateTexture(nil, "BACKGROUND")
 	r.stripe:SetAllPoints()
-	local hl = r:CreateTexture(nil, "HIGHLIGHT")
-	hl:SetAllPoints()
-	if HasAtlas("auctionhouse-ui-row-highlight") then
-		hl:SetAtlas("auctionhouse-ui-row-highlight")
-		hl:SetBlendMode("ADD")
-	else
-		hl:SetColorTexture(1, 1, 1, 0.08)
-	end
+	local under = r:CreateTexture(nil, "BORDER")
+	under:SetColorTexture(Look.DIM[1], Look.DIM[2], Look.DIM[3], 0.8)
+	under:SetHeight(1)
+	under:SetPoint("BOTTOMLEFT")
+	under:SetPoint("BOTTOMRIGHT")
+	Highlight(r)
 	local nameCol, nowCol = COLS[1], COLS[2]
 	r.icon = r:CreateTexture(nil, "ARTWORK")
 	r.icon:SetSize(16, 16)
@@ -524,7 +529,8 @@ local function NewRow(i)
 	r.g = Coin(nowCol.width - 2 * CELL_PAD - COIN_C - COIN_S, right - COIN_C - COIN_S)
 	r.change = Cell(r, COLS[3])
 	r.supply = Cell(r, COLS[4])
-	r.verdict = Cell(r, COLS[5], "GameFontHighlight")
+	r.count = Cell(r, COLS[5])
+	r.verdict = Cell(r, COLS[6], "GameFontHighlight")
 	r:SetScript("OnEnter", function(self)
 		if not self.itemID then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -540,10 +546,25 @@ local function Colored(v, good)
 	return ("|cff%s%s|r"):format(Hex(c), Pct(v))
 end
 
--- The list of the tab, in the order of the column clicked.
+-- "12 -> 31": on sale on an average day before, and now; nil: not known.
+local function Units(n)
+	return n >= 10000 and ("%dk"):format(math.floor(n / 1000 + 0.5)) or ("%d"):format(math.floor(n + 0.5))
+end
+local function OnSale(t)
+	if not t.supplyNow then return nil end
+	return ("|cff999999%s ->|r %s"):format(t.supplyWas and Units(t.supplyWas) or "?", Units(t.supplyNow))
+end
+
+-- The boxes in view, not the rows.
+local function InGrid()
+	return mode == "categories" and not drill
+end
+
+-- The list of the tab, in the order of the column clicked; for the boxes, with
+-- no columns to click, the biggest move first.
 local function Sorted()
 	local list = market[tab] or {}
-	if not sortKey then return list end
+	if not sortKey or InGrid() then return list end
 	local copy, plain = {}, {}
 	for i, t in ipairs(list) do
 		copy[i] = t
@@ -554,6 +575,7 @@ local function Sorted()
 		if sortKey == "now" then return t.now end
 		if sortKey == "price" then return t.price end
 		if sortKey == "supply" then return t.supply or 0 end
+		if sortKey == "count" then return t.supplyNow or 0 end
 		return t.verdict or ""
 	end
 	table.sort(copy, function(a, b)
@@ -565,10 +587,12 @@ local function Sorted()
 	return copy
 end
 
--- The shown list, in its order: built again only when view.dirty.
+-- The shown list, in its order: built again only when view.dirty, or when a
+-- column's order is on and the boxes give way to the rows or back.
 local function View()
-	if view.dirty then
-		view.dirty = false
+	local order = not InGrid() and sortKey or nil
+	if view.dirty or view.order ~= order then
+		view.dirty, view.order = false, order
 		view.list = Sorted()
 		view.groups = nil
 	end
@@ -853,17 +877,6 @@ local function Groups()
 	return groups
 end
 
-local function Highlight(f)
-	local hl = f:CreateTexture(nil, "HIGHLIGHT")
-	hl:SetAllPoints()
-	if HasAtlas("auctionhouse-ui-row-highlight") then
-		hl:SetAtlas("auctionhouse-ui-row-highlight")
-		hl:SetBlendMode("ADD")
-	else
-		hl:SetColorTexture(1, 1, 1, 0.08)
-	end
-end
-
 local BOX_ICON = {
 	g = "|TInterface\\MoneyFrame\\UI-GoldIcon:10:10:1:0|t",
 	s = "|TInterface\\MoneyFrame\\UI-SilverIcon:10:10:1:0|t",
@@ -900,39 +913,31 @@ local Enter -- below: open a box
 
 -- A category box (user, 2026-12-13: "tiles like these, not accordions"): a
 -- frame with the category and its count on top, its first BOX_ITEMS items
--- under it, two lines each: name and price move; price now, demand, supply
--- move. "+N more" under them; a click anywhere opens it (Enter).
+-- under it, two lines each: name and price move; price now, demand, how
+-- many on sale and their move. "+N more" under them; a click anywhere opens it (Enter).
 local function NewBox()
 	local b = CreateFrame("Button", nil, win.list)
 	b:SetSize(BOX_W, BOX_H)
 	local bg = b:CreateTexture(nil, "BACKGROUND")
 	bg:SetAllPoints()
-	bg:SetColorTexture(0, 0, 0, 0.35)
-	-- A thin edge, gold as the headings of the game's own panels.
-	local function Edge(p1, p2, w, h)
-		local e = b:CreateTexture(nil, "BORDER")
-		e:SetPoint(p1)
-		e:SetPoint(p2)
-		if w then e:SetWidth(w) else e:SetHeight(h) end
-		e:SetColorTexture(1, 0.82, 0, 0.3)
-	end
-	Edge("TOPLEFT", "TOPRIGHT", nil, 1)
-	Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
-	Edge("TOPLEFT", "BOTTOMLEFT", 1, nil)
-	Edge("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
-	local head = b:CreateTexture(nil, "BORDER")
-	head:SetPoint("TOPLEFT", 1, -1)
-	head:SetPoint("TOPRIGHT", -1, -1)
-	head:SetHeight(BOX_HEAD_H - 1)
-	head:SetColorTexture(1, 0.82, 0, 0.1)
+	bg:SetColorTexture(unpack(Look.CARD))
+	Look.Edge(b, 0, Look.MID)
+	local under = b:CreateTexture(nil, "BORDER")
+	under:SetColorTexture(unpack(Look.DIM))
+	under:SetHeight(1)
+	under:SetPoint("TOPLEFT", 1, -BOX_HEAD_H)
+	under:SetPoint("TOPRIGHT", -1, -BOX_HEAD_H)
 	Highlight(b)
 	b.count = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	b.count:SetPoint("TOPRIGHT", -6, -5)
 	b.count:SetJustifyH("RIGHT")
+	b.count:SetTextColor(unpack(Look.GREY))
 	b.title = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	b.title:SetPoint("TOPLEFT", 6, -4)
+	Look.Big(b.title)
+	b.title:SetPoint("TOPLEFT", 6, -3)
 	b.title:SetPoint("RIGHT", b.count, "LEFT", -4, 0)
 	b.title:SetJustifyH("LEFT")
+	b.title:SetTextColor(unpack(Look.GOLD))
 	b.title:SetWordWrap(false)
 	b.more = b:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	b.more:SetPoint("BOTTOM", 0, 5)
@@ -953,8 +958,8 @@ local function NewBox()
 		l.icon = l:CreateTexture(nil, "ARTWORK")
 		l.icon:SetSize(22, 22)
 		l.icon:SetPoint("LEFT", 2, 0)
-		local function Text(point, x, y, width, justify)
-			local s = l:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		local function Text(point, x, y, width, justify, font)
+			local s = l:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
 			s:SetPoint(point, l, point, x, y)
 			s:SetWidth(width)
 			s:SetJustifyH(justify)
@@ -962,8 +967,8 @@ local function NewBox()
 			return s
 		end
 		local left = 28
-		l.name = Text("TOPLEFT", left, -1, w - left - 50, "LEFT")
-		l.change = Text("TOPRIGHT", -2, -1, 48, "RIGHT")
+		l.name = Text("TOPLEFT", left, -1, w - left - 60, "LEFT", "GameFontHighlight")
+		l.change = Text("TOPRIGHT", -2, -1, 56, "RIGHT", "GameFontHighlight")
 		l.money = Text("BOTTOMLEFT", left, 1, 84, "LEFT")
 		l.verdict = Text("BOTTOMLEFT", left + 86, 1, 46, "LEFT")
 		l.supply = Text("BOTTOMRIGHT", -2, 1, w - left - 86 - 46 - 2, "RIGHT")
@@ -997,7 +1002,8 @@ local function PlaceBox(b, c, x, y)
 			l.money:SetText(CoinText(t.now))
 			-- "Demand" in the tab's colour: rising in Rising, falling in Falling.
 			l.verdict:SetText(t.verdict and ("|cff%sDemand|r"):format(Hex(t.dir == 1 and UP or DOWN)) or "")
-			l.supply:SetText(t.supply and Colored(t.supply, false) or "|cff808080-|r")
+			local many = OnSale(t)
+			l.supply:SetText((many and many .. "  " or "") .. (t.supply and Colored(t.supply, false) or "|cff808080-|r"))
 			l:Show()
 		else
 			l.itemID = nil
@@ -1038,7 +1044,6 @@ end
 local function DrawList(list)
 	FauxScrollFrame_Update(win.scroll, #list, ROWS, ROW_H)
 	local offset = FauxScrollFrame_GetOffset(win.scroll)
-	local stripes = HasAtlas("auctionhouse-rowstripe-1")
 	for i = 1, ROWS do
 		local r = win.rows[i]
 		local n = offset + i
@@ -1046,13 +1051,8 @@ local function DrawList(list)
 		if t then
 			local name, _, icon = NameOf(t)
 			r.itemID = t.itemID
-			-- Every other line striped, by its place in the list, as the
-			-- auction house does.
-			if stripes then
-				r.stripe:SetAtlas(n % 2 == 1 and "auctionhouse-rowstripe-1" or "auctionhouse-rowstripe-2")
-			else
-				r.stripe:SetColorTexture(1, 1, 1, n % 2 == 1 and 0.04 or 0)
-			end
+			-- Every other line striped, by its place in the list.
+			r.stripe:SetColorTexture(0.5, 0.8, 0.9, n % 2 == 1 and 0.04 or 0)
 			r.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
 			r.name:SetText(name)
 			local g, s, c = CoinParts(t.now)
@@ -1062,6 +1062,7 @@ local function DrawList(list)
 			r.change:SetText(Colored(t.price, true))
 			-- Less on sale is good for a seller: green.
 			r.supply:SetText(t.supply and Colored(t.supply, false) or "|cff808080-|r")
+			r.count:SetText(OnSale(t) or "|cff808080-|r")
 			r.verdict:SetText(t.verdict and ("|cff%s%s|r"):format(Hex(t.dir == 1 and UP or DOWN), t.verdict) or "")
 			r:Show()
 		else
@@ -1071,20 +1072,39 @@ local function DrawList(list)
 	end
 end
 
-local SUB_LIST = ("From Auctionator's full scans: the last %d scan days against up to %d before; price moves of %d%% or more. Click a column to sort."):format(
+local SUB_LIST = ("From Auctionator's full scans: the last %d scan days against up to %d before; price moves of %d%% or more.\nClick a column to sort. On sale: the average before, then now."):format(
 	RECENT_DAYS, BASE_DAYS, PRICE_MOVE * 100)
-local SUB_GRID = ("Price moves of %d%% or more, by the auction house's categories. A box: its first %d in the order of the column clicked; under each name the price now, the demand, the supply move. Click a box to open it."):format(
+local SUB_GRID = ("Price moves of %d%% or more, by the auction house's categories. A box: its %d biggest moves; under each name the price now, the demand, how many were on sale and are now. Click a box to open it."):format(
 	PRICE_MOVE * 100, BOX_ITEMS)
 
-local function TabText(t, text)
-	t:SetText(text)
-	if PanelTemplates_TabResize then pcall(PanelTemplates_TabResize, t, 0) end
+-- The tabs: the chosen in gold with a bright line under it.
+local function ShowTabs()
+	win.tabs[1].text:SetText(("Rising (%d)"):format(#market.rising))
+	win.tabs[2].text:SetText(("Falling (%d)"):format(#market.falling))
+	for t, on in pairs({ [win.tabs[1]] = tab == "rising", [win.tabs[2]] = tab == "falling",
+		[win.modes[1]] = mode == "list", [win.modes[2]] = mode == "categories" }) do
+		t.text:SetTextColor(unpack(on and Look.GOLD or Look.WHITE))
+		t.line:SetColorTexture(unpack(Look.DIM))   -- the gold word tells the chosen one
+	end
+end
+
+-- The column heads over the rows only; the boxes start where the heads were.
+local function PlaceList(grid)
+	if win.grid == grid then return end
+	win.grid = grid
+	win.headers:SetShown(not grid)
+	win.list:ClearAllPoints()
+	if grid then
+		win.list:SetPoint("TOPLEFT", win.headers, "TOPLEFT")
+	else
+		win.list:SetPoint("TOPLEFT", win.headers, "BOTTOMLEFT", 0, -3)
+	end
+	win.list:SetHeight(grid and GRID_H or VIEW_H)
 end
 
 function Refresh()
 	if not (win and win:IsShown()) then return end
-	TabText(win.tabs[1], ("Rising (%d)"):format(#market.rising))
-	TabText(win.tabs[2], ("Falling (%d)"):format(#market.falling))
+	ShowTabs()
 	for _, h in ipairs(win.heads) do
 		if h.arrow then
 			h.arrow:SetShown(h.key == sortKey)
@@ -1092,8 +1112,8 @@ function Refresh()
 		end
 	end
 	-- The real counts (user, 2026-12-13: no "100 biggest" any more).
-	local foot = ("Only items worth %s or more with %d or more on sale; no cap: %d rising, %d falling."):format(
-		Short(LIST_MIN_PRICE), LIST_MIN_SUPPLY, #market.rising, #market.falling)
+	local foot = ("Only items with %d or more on sale; no cap: %d rising, %d falling."):format(
+		LIST_MIN_SUPPLY, #market.rising, #market.falling)
 	local v = View()
 	local cat, groups
 	if mode == "categories" then
@@ -1109,9 +1129,13 @@ function Refresh()
 			for _, g in ipairs(groups) do
 				if g.key == drill.key then cat = g end
 			end
-			if not cat then drill = nil end
+			if not cat then
+				drill = nil
+				groups = Groups() -- in the boxes' order
+			end
 		end
 	end
+	PlaceList(InGrid())
 	-- Where in the categories: "Armor > Cloth".
 	local where = {}
 	for i, n in ipairs(nav) do where[i] = n.label end
@@ -1162,29 +1186,31 @@ end
 local function SelectTab(i)
 	tab = i == 1 and "rising" or "falling"
 	view.dirty = true
-	if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, win, i) end
 	FauxScrollFrame_SetOffset(win.scroll, 0)
 	win.scroll:SetVerticalScroll(0)
 	Refresh()
 end
 
--- A header as the auction house's: the game's column button, its sort arrow.
+-- A column's name over it, at the side its values stand at; its sort arrow.
 local function Header(col)
-	local ok, h = pcall(CreateFrame, "Button", nil, win.headers, "ColumnDisplayButtonShortTemplate")
-	if not (ok and h) then
-		h = CreateFrame("Button", nil, win.headers)
-		local fs = h:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		fs:SetPoint("LEFT", 8, 0)
-		h:SetFontString(fs)
-	end
+	local h = CreateFrame("Button", nil, win.headers)
+	local fs = h:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	Look.Big(fs)
+	fs:SetPoint(col.justify, col.justify == "LEFT" and CELL_PAD or -CELL_PAD, 0)
+	fs:SetTextColor(unpack(Look.GOLD))
+	fs:SetText(col.head)
+	Highlight(h)
 	h:SetSize(col.width, HEAD_H)
 	h:SetPoint("TOPLEFT", win.headers, "TOPLEFT", col.x, 0)
-	h:SetText(col.head)
 	h.key = col.key
 	if HasAtlas("auctionhouse-ui-sortarrow") then
 		h.arrow = h:CreateTexture(nil, "OVERLAY")
 		h.arrow:SetAtlas("auctionhouse-ui-sortarrow", true)
-		h.arrow:SetPoint("LEFT", h:GetFontString(), "RIGHT", 3, 0)
+		if col.justify == "LEFT" then
+			h.arrow:SetPoint("LEFT", fs, "RIGHT", 3, 0)
+		else
+			h.arrow:SetPoint("RIGHT", fs, "LEFT", -3, 0)
+		end
 		h.arrow:Hide()
 	end
 	h:SetScript("OnClick", function(self)
@@ -1207,7 +1233,6 @@ local function SelectMode(i)
 	wipe(nav)
 	wipe(navOffsets)
 	if type(AuctionHouseAssistantDB) == "table" then AuctionHouseAssistantDB.marketMode = mode end
-	if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, win.modes, i) end
 	FauxScrollFrame_SetOffset(win.scroll, 0)
 	win.scroll:SetVerticalScroll(0)
 	Refresh()
@@ -1244,19 +1269,27 @@ local function Back()
 	if bar then bar:SetValue(FauxScrollFrame_GetOffset(win.scroll) * ROW_H) end
 end
 
+local function Tab(text, w)
+	local t = CreateFrame("Button", nil, win)
+	t:SetSize(w, TAB_H)
+	t.text = t:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	Look.Big(t.text)
+	t.text:SetPoint("CENTER", 0, 1)
+	t.text:SetText(text)
+	t.line = t:CreateTexture(nil, "ARTWORK")
+	t.line:SetHeight(2)
+	t.line:SetPoint("BOTTOMLEFT")
+	t.line:SetPoint("BOTTOMRIGHT")
+	Highlight(t)
+	return t
+end
+
 local function Window()
 	if win then return win end
-	local ok
-	ok, win = pcall(CreateFrame, "Frame", "JDAAMarketFrame", UIParent, "PortraitFrameTemplate")
-	if not (ok and win) then
-		win = CreateFrame("Frame", "JDAAMarketFrame", UIParent)
-		local bg = win:CreateTexture(nil, "BACKGROUND")
-		bg:SetAllPoints()
-		bg:SetColorTexture(0, 0, 0, 1)
-		local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
-		close:SetPoint("TOPRIGHT", 2, 2)
-	end
-	win:SetSize(W, -INSET_TOP + 4 + HEAD_H + 6 + ROWS * ROW_H + 8 + INSET_BOTTOM)
+	Look = ns.Look
+	win = CreateFrame("Frame", "JDAAMarketFrame", UIParent)
+	Look.Box(win, true)
+	win:SetSize(W, LIST_TOP + HEAD_H + 3 + ROWS * ROW_H + FOOT_H)
 	win:SetPoint("CENTER")
 	win:SetFrameStrata("HIGH")
 	win:SetToplevel(true)
@@ -1267,47 +1300,38 @@ local function Window()
 	win:SetScript("OnDragStart", win.StartMoving)
 	win:SetScript("OnDragStop", win.StopMovingOrSizing)
 	tinsert(UISpecialFrames, "JDAAMarketFrame") -- Esc closes it
-	if win.SetTitle then
-		pcall(win.SetTitle, win, "Market Moves")
-	elseif win.TitleText then
-		win.TitleText:SetText("Market Moves")
-	end
-	if win.SetPortraitToAsset then
-		pcall(win.SetPortraitToAsset, win, "Interface\\Icons\\INV_Misc_Coin_01")
-	elseif win.portrait and SetPortraitToTexture then
-		pcall(SetPortraitToTexture, win.portrait, "Interface\\Icons\\INV_Misc_Coin_01")
-	end
+	local icon = Look.Icon(win, "Interface\\Icons\\INV_Misc_Coin_01")
+	icon:SetPoint("CENTER", win, "TOPLEFT", PAD + 16, -TITLE_H / 2)
+	local title = win:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+	title:SetPoint("TOPLEFT", PAD + 42, -13)
+	title:SetTextColor(unpack(Look.GOLD))
+	Look.Font(title)
+	title:SetText("Market Moves")
+	local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
+	close:SetSize(24, 24)
+	close:SetPoint("TOPRIGHT", -7, -7)
+	Look.Close(close)
+	close:SetScript("OnClick", function() win:Hide() end)
 	win.sub = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	win.sub:SetPoint("TOPLEFT", 66, -32)
-	win.sub:SetWidth(W - 78)
+	win.sub:SetPoint("TOPLEFT", PAD + 42, -35)
+	win.sub:SetWidth(W - 2 * PAD - 42)
 	win.sub:SetJustifyH("LEFT")
-	win.sub:SetTextColor(0.75, 0.75, 0.75)
+	win.sub:SetTextColor(unpack(Look.GREY))
 	win.sub:SetText(SUB_LIST)
-	-- The list: an inset on the frame's own background, as the auction
-	-- house's list (user, 2026-12-08: marble was the wrong colour).
-	local inset
-	ok, inset = pcall(CreateFrame, "Frame", nil, win, "InsetFrameTemplate")
-	if not (ok and inset) then inset = CreateFrame("Frame", nil, win) end
-	inset:SetPoint("TOPLEFT", 4, INSET_TOP)
-	inset:SetPoint("BOTTOMRIGHT", -6, INSET_BOTTOM)
-	-- Its marble swapped for the rock, darkened to the colour under the
-	-- auction house's lists (measured: 25 23 21; the plain rock 53 48 43).
-	local listBg = inset.Bg or inset:CreateTexture(nil, "BACKGROUND")
-	listBg:SetAllPoints()
-	listBg:SetTexture("Interface\\FrameGeneral\\UI-Background-Rock", "REPEAT", "REPEAT")
-	listBg:SetHorizTile(true)
-	listBg:SetVertTile(true)
-	listBg:SetVertexColor(0.47, 0.48, 0.49)
-	listBg:Show()
-	win.headers = CreateFrame("Frame", nil, inset)
+	win.headers = CreateFrame("Frame", nil, win)
 	win.headers:SetSize(LIST_W, HEAD_H)
-	win.headers:SetPoint("TOPLEFT", 4, -1)
+	win.headers:SetPoint("TOPLEFT", PAD, -LIST_TOP)
 	win.heads = {}
 	for _, col in ipairs(COLS) do win.heads[#win.heads + 1] = Header(col) end
-	win.list = CreateFrame("Frame", nil, inset)
+	local under = win.headers:CreateTexture(nil, "ARTWORK")
+	under:SetColorTexture(unpack(Look.LINE))
+	under:SetHeight(1)
+	under:SetPoint("BOTTOMLEFT")
+	under:SetPoint("BOTTOMRIGHT")
+	win.list = CreateFrame("Frame", nil, win)
 	win.list:SetSize(LIST_W, ROWS * ROW_H)
-	win.list:SetPoint("TOPLEFT", win.headers, "BOTTOMLEFT", 0, -6)
-	win.scroll = CreateFrame("ScrollFrame", "JDAAMarketScroll", inset, "FauxScrollFrameTemplate")
+	win.list:SetPoint("TOPLEFT", win.headers, "BOTTOMLEFT", 0, -3)
+	win.scroll = CreateFrame("ScrollFrame", "JDAAMarketScroll", win, "FauxScrollFrameTemplate")
 	win.scroll:SetPoint("TOPLEFT", win.list, "TOPLEFT")
 	win.scroll:SetPoint("BOTTOMRIGHT", win.list, "BOTTOMRIGHT")
 	win.scroll:SetScript("OnVerticalScroll", function(self, offset)
@@ -1327,64 +1351,36 @@ local function Window()
 	win.rows = {}
 	for i = 1, ROWS do win.rows[i] = NewRow(i) end
 	win.boxes = {} -- made as they come into view
-	win.empty = inset:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	win.empty = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	win.empty:SetPoint("TOP", win.list, "TOP", 0, -45)
 	win.empty:SetWidth(LIST_W - 90)
+	win.empty:SetTextColor(unpack(Look.WHITE))
 	-- Its text, with the counts, set in Refresh.
-	win.foot = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	win.foot:SetPoint("BOTTOMLEFT", 12, 9)
+	win.foot = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	win.foot:SetPoint("BOTTOMLEFT", PAD + 2, 12)
+	win.foot:SetTextColor(unpack(Look.GREY))
 	-- One step back in the categories (the Categories tab: to the top).
-	win.back = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-	win.back:SetSize(190, 20)
-	win.back:SetPoint("BOTTOMRIGHT", -10, 4)
-	win.back:SetText("Back to categories")
+	win.back = Look.Button(win, 190, 20, "Back to categories")
+	win.back:SetPoint("BOTTOMRIGHT", -PAD, 8)
 	win.back:SetScript("OnClick", Back)
 	win.back:Hide()
-	-- Rising and Falling: tabs under the window, as the auction house's.
-	win.tabs = {}
+	-- Rising and Falling over the list at the left, List and Categories (user,
+	-- 2026-12-13) at the right.
+	win.tabs, win.modes = {}, {}
 	for i, text in ipairs({ "Rising", "Falling" }) do
-		local okT, t = pcall(CreateFrame, "Button", "JDAAMarketFrameTab" .. i, win, "PanelTabButtonTemplate")
-		if not (okT and t) then
-			t = CreateFrame("Button", "JDAAMarketFrameTab" .. i, win, "UIPanelButtonTemplate")
-			t:SetSize(110, 22)
-		end
-		t:SetID(i)
-		if i == 1 then
-			t:SetPoint("TOPLEFT", win, "BOTTOMLEFT", 20, 2)
-		else
-			t:SetPoint("LEFT", win.tabs[i - 1], "RIGHT", 3, 0)
-		end
-		TabText(t, text)
-		t:SetScript("OnClick", function(self) SelectTab(self:GetID()) end)
+		local t = Tab(text, 130)
+		t:SetPoint("TOPLEFT", PAD + (i - 1) * 138, -TITLE_H)
+		t:SetScript("OnClick", function() SelectTab(i) end)
 		win.tabs[i] = t
 	end
-	win.Tabs = win.tabs
-	if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, win, 2) end
-	if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, win, 1) end
-	-- List and Categories: tabs under the window on the right (user,
-	-- 2026-12-13), on a holder of their own so they are not counted among
-	-- Rising and Falling.
 	local db = AuctionHouseAssistantDB
 	mode = type(db) == "table" and db.marketMode == "categories" and "categories" or "list"
-	win.modes = CreateFrame("Frame", "JDAAMarketFrameModes", win)
-	win.modes:SetSize(1, 1)
-	win.modes:SetPoint("BOTTOMRIGHT")
-	win.modes.Tabs = {}
 	for i, text in ipairs({ "List", "Categories" }) do
-		local okT, t = pcall(CreateFrame, "Button", "JDAAMarketFrameModesTab" .. i, win.modes, "PanelTabButtonTemplate")
-		if not (okT and t) then
-			t = CreateFrame("Button", "JDAAMarketFrameModesTab" .. i, win.modes, "UIPanelButtonTemplate")
-			t:SetSize(100, 22)
-		end
-		t:SetID(i)
-		TabText(t, text)
-		t:SetScript("OnClick", function(self) SelectMode(self:GetID()) end)
-		win.modes.Tabs[i] = t
+		local t = Tab(text, 110)
+		t:SetPoint("TOPRIGHT", -PAD - (2 - i) * 118, -TITLE_H)
+		t:SetScript("OnClick", function() SelectMode(i) end)
+		win.modes[i] = t
 	end
-	win.modes.Tabs[2]:SetPoint("TOPRIGHT", win, "BOTTOMRIGHT", -20, 2)
-	win.modes.Tabs[1]:SetPoint("RIGHT", win.modes.Tabs[2], "LEFT", -3, 0)
-	if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, win.modes, 2) end
-	if PanelTemplates_SetTab then pcall(PanelTemplates_SetTab, win.modes, mode == "categories" and 2 or 1) end
 	win:SetScript("OnShow", Refresh)
 	win:Hide()
 	return win

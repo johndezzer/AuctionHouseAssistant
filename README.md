@@ -7,9 +7,10 @@ For World of Warcraft Forever.
 - **[Auctionator](https://www.curseforge.com/wow/addons/auctionator)**:
   Market moves are read from its price history, and the price lines in item
   tooltips are drawn by it: Auction is the lowest price, then the median,
-  each less 1 copper, from your last look in Sell. For an item you never
-  looked at there, the lowest is from Auctionator's last scan,
-  and there is no median. A reagent in the profession window shows one price, what
+  each less 1 copper, and under each how many are on sale at that price. They
+  are read when you open the auction house (all of it at once, no more than
+  every 15 minutes) and when you look at an item in Sell. For an item not on
+  sale then, the lowest is from Auctionator's last scan. A reagent in the profession window shows one price, what
   it costs you to buy: the vendor's if vendors sell it, else the lowest on
   the auction. Without Auctionator only the help in the Sell tab is left.
 
@@ -45,11 +46,12 @@ or item level, so the price can come from a different item.
   none of those either, from all the variants.
 - **A price panel** beside the window: how many are on sale, the lowest
   price and the median. Dumps, the few auctions far under the rest, are in
-  red and don't count as the lowest.
-- **Price put in.** Under the panel, four prices: a step under the lowest,
-  the lowest, a step under the median, and the median. Click one's button to
-  put it in, or pick one to have it go in by itself (a step under the median
-  by default). Posting is still your own click on Create Auction.
+  red, with the lowest normal price, the first one above them, under it.
+- **Price put in.** Under the panel, five prices: a step under the lowest,
+  the lowest, a step under the lowest normal price (dumps left out), a step
+  under the median, and the median. Click one's button to put it in, or pick
+  one to have it go in by itself (a step under the median by default).
+  Posting is still your own click on Create Auction.
 - **Your markup.** Right under it, your price against the lowest, in red
   when you're leaving money on the table.
 - **Price history.** Every time you look at an item, its count, lowest and
@@ -70,9 +72,10 @@ history and compares your last two scanned days with the days before:
 - **After a scan,** one line in chat: how many items rose and how many
   fell.
 - **Market moves** (`/market` or the minimap button): every item that moved
-  25% or more, in a Rising and a Falling tab. Too cheap or too rare items
-  are left out, so the list isn't noise. Each row shows the price now, the
-  price move and the supply move.
+  10% or more, in a Rising and a Falling tab. Items with fewer than 3 on
+  sale are left out, so the list isn't noise. Each row shows the price now,
+  the price move, the supply move and how many
+  were on sale before and are now.
 - **Demand.** Auctionator sees no sales, so demand is read from price and
   supply together: price up and supply down means demand is rising; the
   other way round, falling.
