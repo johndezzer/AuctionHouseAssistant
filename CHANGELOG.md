@@ -13,6 +13,7 @@
 - Opening the auction house asks for all its auctions at once, no more than every 15 minutes: the lowest price and the median of every item, not only of those you looked at in Sell. Bags and item tooltips go by them.
 - Item tooltips: under each price in Auction, how many are on sale at it.
 - Sell tab: "Lowest" in "Price put in" and in "Your markup" is the cheapest auction on sale, dumps too; it was the first one above the dumps. That one is a choice of its own now: "Lowest normal, a step under".
+- Item tooltips: the two auction prices have a column each, Min and Median, instead of both under Auction.
 - Item tooltips: Vendor and Auction stand in a small table instead of lines with the prices at the far edge, as wide as the tables of Professions Assistant under it. With Bag Assistant its In bags and In bank are in the same table.
 - Item tooltips: the game's own "Sell Price" line is gone, Auctionator's Vendor line says the same.
 - Item tooltips: the Vendor and Auction lines no longer vanish from every item until a reload. Auctionator stopped adding them once it could not make out one item (a random suffix).

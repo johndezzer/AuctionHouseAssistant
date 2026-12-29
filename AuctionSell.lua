@@ -1126,8 +1126,9 @@ local function BookKey(id, link)
 	return name and name ~= "" and id .. ":" .. name or nil
 end
 
--- at: { [price] = how many }
-local function Entry(at)
+-- at: { [price] = how many }. total: how many are on sale, when at has only the
+-- cheapest of them; the median not among those: nil, the lowest, how many at it.
+local function Entry(at, total)
 	local prices, units = {}, 0
 	for p, n in pairs(at) do
 		prices[#prices + 1] = p
@@ -1135,11 +1136,13 @@ local function Entry(at)
 	end
 	if units == 0 then return nil end
 	table.sort(prices)
+	units = math.max(units, total or 0)
 	local seen, median = 0, nil
 	for _, p in ipairs(prices) do
 		seen = seen + at[p]
 		if seen * 2 >= units then median = p break end
 	end
+	if not median then return nil, prices[1], at[prices[1]] end
 	-- not %d: the game's stops with an error above 2147483647 copper, and somebody
 	-- asks more (2026-12-28: one such auction, and none of the prices was kept)
 	return ("%.0f:%.0f:%.0f:%.0f"):format(prices[1], at[prices[1]], median, at[median])
@@ -1464,26 +1467,17 @@ if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
 		if gear then C_AuctionHouse.SendSellSearchQuery(key, by, true)
 		else C_AuctionHouse.SendSearchQuery(key, by, true) end
 	end
-	-- an answer, or a part of it, about the one asked for
-	local function Take(commodity)
-		local id, key = flight.id, flight.key
-		local n, full
+	-- how many rows of an item's auctions are here, and whether that is all
+	local function Rows(id, key, commodity)
 		if commodity then
-			n, full = C_AuctionHouse.GetNumCommoditySearchResults(id), C_AuctionHouse.HasFullCommoditySearchResults(id)
-		else
-			n, full = C_AuctionHouse.GetNumItemSearchResults(key), C_AuctionHouse.HasFullItemSearchResults(key)
+			return C_AuctionHouse.GetNumCommoditySearchResults(id) or 0, C_AuctionHouse.HasFullCommoditySearchResults(id)
 		end
-		n = n or 0
-		if n == 0 then return Failed(id) end -- said sometimes of one that is on sale: once more
-		if not full then
-			flight.pages, flight.t = flight.pages + 1, GetTime()
-			-- a median of the cheapest ones alone would be wrong
-			if flight.pages > MAX_PAGES then failed[id] = 1 return Failed(id) end
-			if commodity then C_AuctionHouse.RequestMoreCommoditySearchResults(id)
-			else C_AuctionHouse.RequestMoreItemSearchResults(key) end
-			return
-		end
-		local sold = {}
+		return C_AuctionHouse.GetNumItemSearchResults(key) or 0, C_AuctionHouse.HasFullItemSearchResults(key)
+	end
+	-- those rows: { [the book's key] = { [price] = how many } }, and whether they
+	-- go from the cheapest up
+	local function Sold(id, key, commodity, n)
+		local sold, up, before = {}, true, 0
 		for i = 1, n do
 			local r, price, book
 			if commodity then
@@ -1497,14 +1491,82 @@ if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
 			if book and price and price > 0 and (r.quantity or 0) > 0 then
 				sold[book] = sold[book] or {}
 				sold[book][price] = (sold[book][price] or 0) + r.quantity
+				if price < before then up = false end
+				before = price
 			end
 		end
+		return sold, up
+	end
+	-- an answer, or a part of it, about the one asked for
+	local function Take(commodity)
+		local id, key = flight.id, flight.key
+		local n, full = Rows(id, key, commodity)
+		if n == 0 then return Failed(id) end -- said sometimes of one that is on sale: once more
+		if not full then
+			flight.pages, flight.t = flight.pages + 1, GetTime()
+			-- a median of the cheapest ones alone would be wrong
+			if flight.pages > MAX_PAGES then failed[id] = 1 return Failed(id) end
+			if commodity then C_AuctionHouse.RequestMoreCommoditySearchResults(id)
+			else C_AuctionHouse.RequestMoreItemSearchResults(key) end
+			return
+		end
+		local sold = Sold(id, key, commodity, n)
 		if not next(sold) then return Failed(id) end
 		local book = BookNow()
 		for name, at in pairs(sold) do book.items[name] = Entry(at) end
 		book.at[id], book.s = time(), time()
 		flight, changed = nil, true
 		AuctionHouseAssistantGlobal.searched = (tonumber(AuctionHouseAssistantGlobal.searched) or 0) + 1
+	end
+	-- The item you have open to buy: its auctions are on the screen, and its prices
+	-- are theirs at once (user, 2026-12-28: 56 silver in the tooltip beside a list
+	-- from 23 on, the last request an hour old). The game sends the list in parts:
+	-- the lowest is in the first one; for the median more is asked for, up to it.
+	local open = { id = nil, pages = 0 }
+	local function Shown(name)
+		local f = AuctionHouseFrame and AuctionHouseFrame[name]
+		return f and f:IsVisible()
+	end
+	local function Seen(id, key, commodity, anew)
+		local ours = Shown(commodity and "CommoditiesBuyFrame" or "ItemBuyFrame")
+		local other = _G[commodity and "AuctionatorBuyCommodityFrame" or "AuctionatorBuyItemFrame"]
+		if not (ours or other and other:IsVisible()) then return end
+		if anew or open.id ~= id then open.id, open.pages = id, 0 end
+		local n, full = Rows(id, key, commodity)
+		if n == 0 then return end
+		local sold, up = Sold(id, key, commodity, n)
+		local first = next(sold)
+		if not first then return end
+		-- a part of it sorted another way, or of several items, tells nothing yet
+		if not full and (not up or next(sold, first)) then return end
+		local total = not full and (commodity and C_AuctionHouse.GetCommoditySearchResultsQuantity(id)
+			or not commodity and C_AuctionHouse.GetItemSearchResultsQuantity(key)) or nil
+		if not full and not total then return end
+		local book, news = BookNow(), false
+		for name, at in pairs(sold) do
+			local old = book.items[name]
+			local entry, low, many = Entry(at, total)
+			if entry then
+				book.at[id] = time()
+			else
+				-- not down to the median yet: the one known stays till then
+				local median, nMedian = (old or ""):match("^%d+:%d+:(%d+):(%d+)$")
+				if median and tonumber(median) >= low then
+					entry = ("%.0f:%.0f:%s:%s"):format(low, many, median, nMedian)
+				end
+				-- Auctionator's own frame asks for the rest itself
+				if ours and open.pages < MAX_PAGES then
+					open.pages = open.pages + 1
+					if commodity then C_AuctionHouse.RequestMoreCommoditySearchResults(id)
+					else C_AuctionHouse.RequestMoreItemSearchResults(key) end
+				end
+			end
+			if entry and entry ~= old then book.items[name], news = entry, true end
+		end
+		if news then
+			changed = true
+			if BagAssistant_Refresh then pcall(BagAssistant_Refresh) end
+		end
 	end
 	local function Step()
 		local now = GetTime()
@@ -1547,10 +1609,15 @@ if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
 			elseif event == "AUCTION_HOUSE_CLOSED" then
 				opening, flight = opening + 1, nil
 				if changed then Paint(true) end
-			elseif flight then
+			else
 				local commodity = type(what) == "number"
 				local id = commodity and what or type(what) == "table" and what.itemID
-				if id ~= flight.id then return end
+				if not id then return end
+				if not flight or id ~= flight.id then
+					local ok, err = pcall(Seen, id, what, commodity, event:find("UPDATED$") ~= nil)
+					if not ok then Report("Reading the open item's prices", err) end
+					return
+				end
 				local ok, err = pcall(Take, commodity)
 				if not ok then
 					settled[flight.id], flight = true, nil
@@ -1624,7 +1691,8 @@ end
 -- of the ones with its main stat, else of the other variants. No look, or
 -- nobody sold it then: nil. Second value: the lowest of that same look, less
 -- 1 copper (the tooltip's first price; user, 2026-12-26), nil when unknown;
--- third: that lowest itself. Both of the last request of the whole house when
+-- third: that lowest itself. Both of the last request of the whole house, or of
+-- the item's own list opened since (to buy it, in Sell), when
 -- the item is in it, and then the fourth and fifth: how many are on sale at the
 -- lowest, and at the median (user, 2026-12-28).
 local function LastMedian(h)
