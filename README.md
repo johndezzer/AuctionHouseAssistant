@@ -6,8 +6,8 @@ For World of Warcraft Forever.
 
 - **[Auctionator](https://www.curseforge.com/wow/addons/auctionator)**:
   Market moves are read from its price history, and the price lines in item
-  tooltips are drawn by it: Min is the lowest price on sale, Median the middle one,
-  each less 1 copper. They
+  tooltips are drawn by it: Auction min is the lowest price on sale, Median the middle one,
+  each less 1 copper; Available is how many there are at that lowest price. They
   are read when you open the auction house (all of it at once, no more than
   every 15 minutes) and when you look at an item in Sell or open it to buy. For an item not on
   sale then, the lowest is from Auctionator's last scan. A reagent in the profession window shows one price, what
@@ -49,7 +49,8 @@ or item level, so the price can come from a different item.
   red, with the lowest normal price, the first one above them, under it.
 - **Price put in.** Under the panel, five prices: a step under the lowest,
   the lowest, a step under the lowest normal price (dumps left out), a step
-  under the median, and the median. Click one's button to put it in, or pick
+  under the median, and the median, each with how many are on sale at just
+  that price. Click one's button to put it in, or pick
   one to have it go in by itself (a step under the median by default).
   Posting is still your own click on Create Auction.
 - **Your markup.** Right under it, your price against the lowest, in red

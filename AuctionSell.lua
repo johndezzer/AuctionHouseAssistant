@@ -141,10 +141,33 @@ end
 -- its own, so the coins stand one under another as in the game's list.
 -- 250 (user, 2026-12-21): "Median, a step under" and its price button fit
 -- side by side in "Price put in"; 286 (2026-12-28): "Lowest normal, a step
--- under" does; 320: in the larger letters of the heads.
-local PANEL_W, PAD, ROW_GAP, GROUP_GAP = 320, 10, 4, 10
-local COL_C, COL_S, COL_G = 34, 38, 56 -- column widths, copper on the right
+-- under" does; 320: in the larger letters of the heads; 410 (2026-12-30): a
+-- table, with how many there are at the price between them.
+local PANEL_W, PAD, ROW_GAP, GROUP_GAP = 410, 10, 4, 10
 local NUM_FONT = _G.Number13FontWhite and "Number13FontWhite" or "GameFontHighlight"
+-- Each column only as wide as its widest number needs (user, 2026-12-30: as
+-- wide as two digits, there was a hole before a "3"). The room before a column:
+-- the gold coin fills its square, so more after it.
+local COINS = { c = 4, s = 7 }
+-- sums: a list; how wide its copper and its silver are, and all of it.
+function COINS.Measure(sums)
+	local m = COINS.ruler
+	if not m then
+		m = UIParent:CreateFontString(nil, "OVERLAY", NUM_FONT)
+		m:Hide()
+		COINS.ruler = m
+	end
+	local w = { c = 0, s = 0, g = 0 }
+	for _, sum in ipairs(sums) do
+		local g, s, c = CoinParts(sum)
+		for kind, text in pairs({ g = g or "", s = s or "", c = c }) do
+			m:SetText(text)
+			w[kind] = math.max(w[kind], text ~= "" and math.ceil(m:GetStringWidth()) or 0)
+		end
+	end
+	w.all = w.c + (w.s > 0 and w.s + COINS.c or 0) + (w.g > 0 and w.g + COINS.s or 0)
+	return w
+end
 local FONTS = {
 	head = "GameFontNormal", label = "GameFontHighlight", value = "GameFontHighlight",
 	g = NUM_FONT, s = NUM_FONT, c = NUM_FONT,
@@ -384,14 +407,114 @@ local function Take(p, kind, used)
 			s:SetWidth(PANEL_W - 2 * PAD)
 			s:SetTextColor(unpack(ns.Look.GOLD))
 		end
-		if kind == "c" then s:SetWidth(COL_C) end
-		if kind == "s" then s:SetWidth(COL_S) end
-		if kind == "g" then s:SetWidth(COL_G) end
 		p.pools[kind][used[kind]] = s
 	end
 	s:ClearAllPoints()
 	s:Show()
 	return s
+end
+
+-- ------------------------------------------------------------ your price in the list
+-- Where the price in the Sell field stands among the auctions (user, 2026-12-30):
+-- a green frame around the rows at that very price, else a green line between
+-- the rows it would go in. By the field, so a typed price shows its place too.
+-- mark.on[list]: { first, last } rows in the frame | { above = row } | { below = row }.
+local mark = { on = {}, SIZE = 2, COLOR = { 0.3, 1, 0.3, 0.95 } }
+
+function mark.ListOf(owner)
+	if owner == sell then return sell:GetItemSellList() end
+	return owner and owner.GetCommoditiesSellList and owner:GetCommoditiesSellList()
+end
+
+-- price(i): the price of row i, nil for none (a bid alone); rows from..to, the
+-- cheapest first, or the dearest (gear: the column's head turns the order).
+function mark.Find(amount, from, to, price)
+	if not (amount and amount > 0) then return nil end
+	local first, last, above, below
+	local a, z
+	for i = from, to do a = a or price(i) end
+	for i = to, from, -1 do z = z or price(i) end
+	local down = a and z and a > z
+	for i = from, to do
+		local v = price(i)
+		if v and v > 0 then
+			if v == amount then
+				first, last = first or i, i
+			elseif first or down and v < amount or not down and v > amount then
+				above = i
+				break
+			end
+			below = i
+		end
+	end
+	if first then return { first = first, last = last } end
+	if above then return { above = above } end
+	return below and { below = below } or nil
+end
+
+function mark.Row(frame, i, m)
+	local t = frame.ahaMark
+	local boxed = m and m.first and i >= m.first and i <= m.last
+	local top = m and (boxed and i == m.first or m.above == i)
+	local bottom = m and (boxed and i == m.last or m.below == i)
+	if not t then
+		if not (boxed or top or bottom) then return end
+		t = {}
+		for _, k in ipairs({ "top", "bottom", "left", "right" }) do
+			t[k] = frame:CreateTexture(nil, "OVERLAY", nil, 7)
+			t[k]:SetColorTexture(unpack(mark.COLOR))
+		end
+		t.top:SetHeight(mark.SIZE)
+		t.bottom:SetHeight(mark.SIZE)
+		t.bottom:SetPoint("BOTTOMLEFT", 2, 0)
+		t.bottom:SetPoint("BOTTOMRIGHT", -2, 0)
+		t.left:SetWidth(mark.SIZE)
+		t.left:SetPoint("TOPLEFT", 2, 0)
+		t.left:SetPoint("BOTTOMLEFT", 2, 0)
+		t.right:SetWidth(mark.SIZE)
+		t.right:SetPoint("TOPRIGHT", -2, 0)
+		t.right:SetPoint("BOTTOMRIGHT", -2, 0)
+		frame.ahaMark = t
+	end
+	-- A line lies on the edge between two rows, a frame inside its own; over
+	-- the first row there is nothing: inside it.
+	local y = top and not boxed and i > 1 and mark.SIZE / 2 or 0
+	t.top:ClearAllPoints()
+	t.top:SetPoint("TOPLEFT", 2, y)
+	t.top:SetPoint("TOPRIGHT", -2, y)
+	t.top:SetShown(top and true or false)
+	t.bottom:SetShown(bottom and true or false)
+	t.left:SetShown(boxed and true or false)
+	t.right:SetShown(boxed and true or false)
+end
+
+-- m nil: no mark. The rows on screen at once, those scrolled in by Watch.
+function mark.Set(owner, m)
+	local l = mark.ListOf(owner)
+	local sb = l and l.ScrollBox
+	if not sb then return end
+	mark.on[l] = m
+	if not (sb.HasView and sb:HasView()) then return end
+	sb:ForEachFrame(function(frame, i) mark.Row(frame, i, m) end)
+end
+
+function mark.Watch(l)
+	if not (l and l.ScrollBox) then return end
+	ScrollUtil.AddInitializedFrameCallback(l.ScrollBox, function(_, frame, i)
+		mark.Row(frame, i, mark.on[l])
+	end, mark, false)
+end
+
+-- After a click on a price: the list scrolled to the mark when it is out of sight.
+function mark.Reveal(owner)
+	local l = mark.ListOf(owner)
+	local m, sb = l and mark.on[l], l and l.ScrollBox
+	local i = m and (m.first or m.above or m.below)
+	if not (i and sb and sb.HasView and sb:HasView()) then return end
+	local from, to = sb:GetDataIndexBegin(), sb:GetDataIndexEnd()
+	if from and to and (i <= from and i > 1 or i < from or i >= to) then
+		sb:ScrollToElementDataIndex(i, ScrollBoxConstants.AlignCenter)
+	end
 end
 
 -- Puts a price into the Sell frame's price field, as a click on a list row
@@ -539,6 +662,17 @@ local function ShowPanel(owner, entries)
 		return
 	end
 	p.owner = owner
+	-- the sums' columns, each group's its own
+	local cols, sums = {}, {}
+	for i, e in ipairs(entries) do
+		if e.head or e.section then sums = {} end
+		if e.money then sums[#sums + 1] = e.money end
+		cols[i] = sums
+	end
+	for i, list in ipairs(cols) do
+		if not list.w then list.w = COINS.Measure(list) end
+		cols[i] = list.w
+	end
 	local layout = entries.layout
 	local used, y, section, sec, lines
 	-- The columns (user, 2026-12-20: a line between names and sums): per
@@ -556,7 +690,7 @@ local function ShowPanel(owner, entries)
 		used = { head = 0, label = 0, value = 0, g = 0, s = 0, c = 0 }
 		y, section, sec, lines = -PAD, 0, {}, {}
 		blocks, cur, labelW, valueL = {}, nil, 0, nil
-		for _, e in ipairs(entries) do
+		for ei, e in ipairs(entries) do
 			if e.section then
 				-- One group under another, a line between (user, 2026-12-21:
 				-- level with its chart left empty space; the chart is
@@ -639,7 +773,7 @@ local function ShowPanel(owner, entries)
 							h = math.max(h, s:GetStringHeight())
 							Sum(s, right)
 						end
-						right = right - (kind == "c" and COL_C or COL_S)
+						if kind ~= "g" then right = right - cols[ei][kind] - COINS[kind] end
 					end
 				else
 					local v = Take(p, "value", used)
@@ -1014,7 +1148,7 @@ local RED = { 1, 0.25, 0.25 }
 -- 2026-12-20: the number in the prices' column, not in the name).
 -- Returns the lowest that is not a dump, the median, your price against the
 -- cheapest of all (for "Your markup", MarkupBox), and the prices to put in
--- (ModePrice).
+-- (ModePrice), with how many there are at each price (at).
 local function Group(e, head, count, prices, own, median, price)
 	e[#e + 1] = { head = head, count = count }
 	if not prices[1] then return end
@@ -1031,9 +1165,10 @@ local function Group(e, head, count, prices, own, median, price)
 	-- Its prices to put in: in "Price put in", by each choice (user,
 	-- 2026-12-20: the two places said the same); yours against the lowest
 	-- under them, in "Your markup".
-	local first = prices[1]
+	local first, at = prices[1], {}
+	for _, v in ipairs(prices) do at[v] = (at[v] or 0) + 1 end
 	return low, median, Versus(price, first),
-		{ median = median, low = first, lowOwn = own[first], normal = low, normalOwn = low and own[low] }
+		{ median = median, low = first, lowOwn = own[first], normal = low, normalOwn = low and own[low], at = at }
 end
 
 -- ------------------------------------------------------------ price history
@@ -2146,13 +2281,13 @@ local function Markup(rows)
 end
 
 local function ItemLabel()
-	if not sell.listDisplayedItemKey then ShowPanel(sell) return end
+	if not sell.listDisplayedItemKey then mark.Set(sell) ShowPanel(sell) return end
 	SafeBuild()
 	local more = view.full and "" or "+"
 	local price = sell.PriceInput:GetAmount()
 	local e = {}
 	local key, names, groups, idx
-	local put = {} -- the prices to put in (ModePrice)
+	local put, firstPut = {}, nil -- the prices to put in (ModePrice); those of the first group
 	local markup -- rows of "Your markup"
 	if view.gear then
 		local eLow, eMedian, oLow, oMedian, eVs, oVs, ePut, oPut
@@ -2187,6 +2322,7 @@ local function ItemLabel()
 			groups = { near and { 0 } or first, { #view.other, oLow, oMedian }, near and first or { 0 } }
 			-- The prices of the first group, else of the other variants.
 			put = eMedian and ePut or oPut or put
+			firstPut = eMedian and ePut
 			if both then
 				markup = { { near and "Vs " .. near or "Vs exactly like yours", eVs }, { "Vs other variants", oVs } }
 			else
@@ -2223,6 +2359,17 @@ local function ItemLabel()
 	end
 	ShowPanel(sell, e)
 	ShowHistory(key, names, idx)
+	-- In the group the prices to put in are of.
+	do
+		local from, to = 1, list.getNumEntries and list.getNumEntries() or 0
+		if view.on then
+			if put == firstPut then to = #view.first else from = #view.first + 1 end
+		end
+		mark.Set(sell, mark.Find(price, from, to, function(i)
+			local r = list.getEntry(i)
+			return r and r.buyoutAmount
+		end))
+	end
 	-- Last: putting the price in shows the panel again with it.
 	PutPrices(put)
 	Markup(markup)
@@ -2233,15 +2380,18 @@ end
 local function CommodityLabel()
 	local cList = cSell.GetCommoditiesSellList and cSell:GetCommoditiesSellList()
 	local itemID = cList and cList.itemID
-	if not itemID then ShowPanel(cSell) return end
+	if not itemID then mark.Set(cSell) ShowPanel(cSell) return end
 	local rows, units = {}, 0
-	for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(itemID) do
+	local at, num = {}, C_AuctionHouse.GetNumCommoditySearchResults(itemID) -- each row's price
+	for i = 1, num do
 		local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
+		at[i] = r and r.unitPrice
 		if r and r.unitPrice and r.unitPrice > 0 and (r.quantity or 0) > 0 then
 			rows[#rows + 1] = r
 			units = units + r.quantity
 		end
 	end
+	mark.Set(cSell, mark.Find(cSell.PriceInput:GetAmount(), 1, num, function(i) return at[i] end))
 	local full = C_AuctionHouse.HasFullCommoditySearchResults(itemID)
 	local key, names = "c:" .. itemID, { "On sale, price each" }
 	SetHalf(true) -- one group: half as tall
@@ -2278,10 +2428,11 @@ local function CommodityLabel()
 	local e = {}
 	local low, _, vs, put = Group(e, "On sale, price each", units .. (full and "" or "+"),
 		prices, own, median, cSell.PriceInput:GetAmount())
+	-- of stacks, the items, not the auctions
+	put.at = {}
+	for _, r in ipairs(rows) do put.at[r.unitPrice] = (put.at[r.unitPrice] or 0) + r.quantity end
 	if full then
-		local at = {}
-		for _, r in ipairs(rows) do at[r.unitPrice] = (at[r.unitPrice] or 0) + r.quantity end
-		Look(itemID, nil, at)
+		Look(itemID, nil, put.at)
 		Record(key, { { units, low, median } })
 	end
 	ShowPanel(cSell, e)
@@ -2315,25 +2466,83 @@ local function ModeBox()
 	-- Each choice with its price on a button on the right (user, 2026-12-20:
 	-- the "Put in" buttons in the panel said the same twice); a click puts
 	-- that price in, as the panel's buttons did.
-	local LINE = BTN_H + 2
+	-- A table, as those in item tooltips (user, 2026-12-30): the choice, how many
+	-- there are at its price, the price.
+	local LINE, HEAD, EDGE, CELL = BTN_H + 2, 20, 6, 6
+	local FOOT = EDGE + HEAD + #MODES * LINE
+	local function RowY(i) return -(EDGE + HEAD + (i - 0.5) * LINE) end
+	local function Rule(layer, color)
+		local tx = inner:CreateTexture(nil, layer)
+		tx:SetColorTexture(unpack(color))
+		return tx
+	end
+	local band = Rule("BACKGROUND", { 0.060, 0.125, 0.160, 1 })
+	band:SetPoint("TOPLEFT", inner, "TOPLEFT", EDGE, -EDGE)
+	band:SetPoint("TOPRIGHT", inner, "TOPRIGHT", -EDGE, -EDGE)
+	band:SetHeight(HEAD)
+	for i = -1, #MODES do   -- over and under the heads, under each choice
+		local y = -(EDGE + (i < 0 and 0 or HEAD + i * LINE))
+		local tx = Rule("BORDER", ns.Look.DIM)
+		tx:SetHeight(1)
+		tx:SetPoint("TOPLEFT", inner, "TOPLEFT", EDGE, y)
+		tx:SetPoint("TOPRIGHT", inner, "TOPRIGHT", -EDGE, y)
+	end
+	local heads, downs = {}, {}
+	for i, word in ipairs({ "Choice", "Available", "Price" }) do
+		heads[i] = inner:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		heads[i]:SetText(word)
+	end
+	heads[1]:SetPoint("LEFT", inner, "TOPLEFT", EDGE + CELL, -EDGE - HEAD / 2)
+	for i = 1, 4 do
+		downs[i] = Rule("BORDER", ns.Look.DIM)
+		downs[i]:SetWidth(1)
+	end
+	local function Down(tx, point, x)
+		tx:ClearAllPoints()
+		tx:SetPoint("TOP" .. point, inner, "TOP" .. point, x, -EDGE)
+		tx:SetPoint("BOTTOM" .. point, inner, "TOP" .. point, x, -FOOT - 1)
+	end
+	Down(downs[1], "LEFT", EDGE)
+	Down(downs[4], "RIGHT", -EDGE)
+	-- wide: the buttons' width, count: the widest number's; from the right edge.
+	local function Columns(wide, count)
+		local price = EDGE + math.max(wide + 4, heads[3]:GetStringWidth() + 2 * CELL)
+		local avail = price + math.ceil(math.max(count, heads[2]:GetStringWidth())) + 2 * CELL
+		Down(downs[3], "RIGHT", -price)
+		Down(downs[2], "RIGHT", -avail)
+		for i, x in ipairs({ avail, price }) do
+			heads[i + 1]:ClearAllPoints()
+			heads[i + 1]:SetPoint("LEFT", inner, "TOPRIGHT", CELL - x, -EDGE - HEAD / 2)
+		end
+		for i, b in ipairs(box.prices) do
+			b:SetWidth(wide)
+			b.n:ClearAllPoints()
+			b.n:SetPoint("LEFT", inner, "TOPRIGHT", CELL - avail, RowY(i))
+			b.label:SetPoint("RIGHT", inner, "TOPRIGHT", -avail - 4, RowY(i))
+		end
+	end
 	box.prices = {}
 	for i, mode in ipairs(MODES) do
 		local r = ns.AHRadio(inner, 14)
-		r:SetPoint("TOPLEFT", inner, "TOPLEFT", 7, -6 - (i - 1) * LINE - (BTN_H - 14) / 2)
+		r:SetPoint("LEFT", inner, "TOPLEFT", EDGE + CELL, RowY(i))
 		local b = ns.Look.Button(inner, 60, BTN_H, "") -- as wide as its price: SetPrices
-		b:SetPoint("RIGHT", inner, "TOPRIGHT", -6, -6 - (i - 1) * LINE - BTN_H / 2)
-		b.t = b:CreateFontString(nil, "OVERLAY", NUM_FONT)
-		b.t:SetPoint("CENTER")
+		b:SetPoint("RIGHT", inner, "TOPRIGHT", -EDGE - 2, RowY(i))
+		b.coins = {}   -- one under another in all of them
+		for _, kind in ipairs({ "c", "s", "g" }) do b.coins[kind] = b:CreateFontString(nil, "OVERLAY", NUM_FONT) end
+		-- how many there are at just that price (user, 2026-12-30)
+		b.n = inner:CreateFontString(nil, "OVERLAY", NUM_FONT)
 		b:SetScript("OnClick", function(self)
-			local ok, err = pcall(SetPrice, panel and panel.owner, self.price)
+			local owner = panel and panel.owner
+			local ok, err = pcall(SetPrice, owner, self.price)
+			if ok then ok, err = pcall(mark.Reveal, owner) end
 			if not ok then Report("AuctionSell price", err) end
 		end)
 		b:Hide()
 		box.prices[i] = b
 		local t = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 		t:SetPoint("LEFT", r, "RIGHT", 4, 0)
-		-- Short of the button: a long name cut, not under it.
-		t:SetPoint("RIGHT", b, "LEFT", -4, 0)
+		-- Short of its column's end (Columns): a long name cut there.
+		b.label = t
 		t:SetJustifyH("LEFT")
 		t:SetWordWrap(false)
 		t:SetText(mode[2])
@@ -2346,26 +2555,58 @@ local function ModeBox()
 			if cSell then auto[cSell] = nil end
 			if sell and sell:IsShown() then SafeItemLabel() end
 			if cSell and cSell:IsShown() then SafeCommodityLabel() end
+			-- AutoPrice waits for all the auctions, and with "1421+" it never came:
+			-- the choice changed, the price did not (seen 2026-12-30). A click puts
+			-- in what its button says.
+			local owner, v = panel and panel.owner, box.prices[i].price
+			local ok, err = pcall(function()
+				if not (owner and owner:IsShown() and ItemIDOf(owner)) then return end
+				if v and owner.PriceInput:GetAmount() ~= v then SetPrice(owner, v) end
+				mark.Reveal(owner)
+			end)
+			if not ok then Report("AuctionSell price", err) end
 		end)
 		box.radios[i] = r
 	end
-	box:SetHeight(ns.SHELL_T + ns.SHELL_B + 12 + #MODES * LINE - 2)
-	-- The prices of the item in the Sell frame; none: no buttons.
+	Columns(60, 0)
+	box:SetHeight(ns.SHELL_T + ns.SHELL_B + FOOT + 1 + EDGE)
+	-- The prices of the item in the Sell frame; none: no buttons. All as wide as
+	-- the widest (user, 2026-12-30: 11 stood on a smaller one than 42).
 	function box.SetPrices(p)
+		local count, sums = 0, {}
 		for i, mode in ipairs(MODES) do
 			local b = box.prices[i]
 			local v = ModePrice(mode[1], p)
 			if v then
-				local g, sv, c = CoinParts(v)
-				b.t:SetText((table.concat({ g or "", sv or "", c }, " "):gsub("^ +", "")))
-				b:SetWidth(math.ceil(b.t:GetStringWidth()) + 2 * BTN_INSET + 4)
+				local g, sv, cop = CoinParts(v)
+				b.coins.g:SetText(g or "")
+				b.coins.s:SetText(sv or "")
+				b.coins.c:SetText(cop)
+				sums[#sums + 1] = v
+				local n = p.at and (p.at[v] or 0)
+				b.n:SetText(n and (BreakUpLargeNumbers and BreakUpLargeNumbers(n) or n) or "")
+				count = math.max(count, b.n:GetStringWidth())
+				local c = n == 0 and 0.5 or 1   -- nobody there: grey
+				b.n:SetTextColor(c, c, c)
 				b.price = v
 				b:Show()
 			else
+				b.n:SetText("")
 				b.price = nil
 				b:Hide()
 			end
 		end
+		if not sums[1] then return end
+		local w = COINS.Measure(sums)
+		for _, b in ipairs(box.prices) do
+			local x = -BTN_INSET - 2
+			for _, kind in ipairs({ "c", "s", "g" }) do
+				b.coins[kind]:ClearAllPoints()
+				b.coins[kind]:SetPoint("RIGHT", b, "RIGHT", x, 0)
+				if kind ~= "g" then x = x - w[kind] - COINS[kind] end
+			end
+		end
+		Columns(w.all + 2 * BTN_INSET + 4, count)
 	end
 	box:SetScript("OnShow", function(self)
 		local m = PriceMode()
@@ -2442,6 +2683,7 @@ local function Setup()
 	-- Not iterateExisting: that passes (frame, elementData) without the owner.
 	-- Wrap's DirtyScrollFrame sets up every row again anyway.
 	ScrollUtil.AddInitializedFrameCallback(list.ScrollBox, MarkRow, ev, false)
+	mark.Watch(list)
 	-- Another item put in: its price put in again (AutoPrice). Before the
 	-- label's hook, so the label sees it.
 	hooksecurefunc(sell, "SetItem", function() auto[sell] = nil end)
@@ -2470,6 +2712,7 @@ local function Setup()
 
 	cSell = AuctionHouseFrame.CommoditiesSellFrame
 	if cSell and cSell.PostButton and cSell.PriceInput then
+		mark.Watch(mark.ListOf(cSell))
 		hooksecurefunc(cSell, "SetItem", function() auto[cSell] = nil end)
 		hooksecurefunc(cSell, "UpdatePostState", SafeCommodityLabel)
 		hooksecurefunc(cSell, "SetItem", SafeCommodityLabel)

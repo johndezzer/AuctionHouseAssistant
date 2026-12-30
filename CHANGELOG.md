@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Sell tab: the list shows where your price stands: a green frame around the auctions at the same price, a green line between two rows when there is none. A click on a price in "Price put in" scrolls the list there.
+- Sell tab: "Price put in" is a table now, with a column Available: how many are on sale at just that price; a grey 0 where there is none. The price buttons are equally wide. No more holes between the coins in "On sale now".
+- Sell tab: a choice in "Price put in" changes the price also while not all the auctions are in ("1421+"): only the mark moved, the old price stayed.
 - Market moves: moves of 10% or more are listed, not 25%. A new column, On sale: how many there were on an average day before and how many now, beside the supply move, in the boxes too. The window is wider for it.
 - Options: a new look: a round icon by the name, a deep blue ground, bronze frames, a thin line under the name, white words on the buttons and small square ticks.
 - Market moves and the panels of the Sell tab let a little of the world through, as Damage Assistant's.
@@ -11,8 +14,8 @@
 - Market moves: items cheaper than 10 silver are in it too; only those with fewer than 3 on sale are left out.
 - Market moves: no column heads over the category boxes, there is no table under them. The boxes are a little taller instead, and each shows its 4 biggest moves; a category opened as a list has its columns to sort by, as before.
 - Opening the auction house asks for all its auctions at once, no more than every 15 minutes: the lowest price and the median of every item, not only of those you looked at in Sell. Bags and item tooltips go by them.
-- Item tooltips: under each price in Auction, how many are on sale at it.
 - Sell tab: "Lowest" in "Price put in" and in "Your markup" is the cheapest auction on sale, dumps too; it was the first one above the dumps. That one is a choice of its own now: "Lowest normal, a step under".
+- Item tooltips: Min is called Auction min now, and a new column after it, Available, says how many are on sale at exactly that price. The columns of the table are equally wide.
 - Item tooltips: the two auction prices have a column each, Min and Median, instead of both under Auction.
 - Item tooltips: Vendor and Auction stand in a small table instead of lines with the prices at the far edge, as wide as the tables of Professions Assistant under it. With Bag Assistant its In bags and In bank are in the same table.
 - Item tooltips: the game's own "Sell Price" line is gone, Auctionator's Vendor line says the same.
