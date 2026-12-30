@@ -53,13 +53,16 @@ local function Buying(tip, link)
 end
 
 -- A small table in an item's tooltip, one for all of our addons: Vendor, Min
--- and Median (Auction House Assistant), In bags and In bank (Bag Assistant), in
+-- and Median (Auction House Assistant), Have and In bank (Bag Assistant), in
 -- the look of Professions Assistant's table of mobs (user, 2026-12-27: as
 -- lines the prices stood at the far edge of a tooltip made wide by that
 -- table). As wide as what is in it. The same code in both addons, the first
 -- one loaded makes it: change it in both.
--- Add(tip, order, head, cells): a column more, or that column anew; its place
--- goes by order; two cells: two prices under one head. True when it is in.
+-- Add(tip, order, head, cells, tight): a column more, or that column anew; its
+-- place goes by order; two cells: two prices under one head. tight: no share
+-- of the room left over (user, 2026-12-30: "#" was as wide as a price), all such
+-- columns equally wide, twice what two digits need (user, the same day). True
+-- when it is in.
 -- IsLast(tip): nothing in the tooltip after the table.
 -- Width(tip), Fit(tip, width): made as wide as the tables under it (user,
 -- 2026-12-28: neat tables), in equal columns, as those are (user, 2026-12-30).
@@ -190,9 +193,23 @@ AssistantTipTable = AssistantTipTable or (function()
 		return out
 	end
 
+	-- how wide the tight columns are, their edges too
+	local function Tight(tip, s)
+		local most
+		for _, col in ipairs(s.cols) do
+			if col.tight then
+				most = math.max(most or 0, (select(2, Cell(tip, s, col.head, 1, 1, 1))))
+				for _, text in ipairs(col.cells) do most = math.max(most, (select(2, Cell(tip, s, text, 1, 1, 1)))) end
+			end
+		end
+		return most and math.max(((select(2, Cell(tip, s, "00", 1, 1, 1))) + PAD * 2) * 2, most + PAD * 4)
+	end
+
 	-- widths: of each cell, its edges too; nil: as wide as what is in it. The
 	-- table's width back, and each cell's.
 	local function Lay(tip, s, widths)
+		Wipe(s)
+		local tight = Tight(tip, s)
 		Wipe(s)
 		local had = {}
 		local head, vals = Line(tip, s.first + 1), Line(tip, s.first + 2)
@@ -212,7 +229,7 @@ AssistantTipTable = AssistantTipTable or (function()
 				local fs, w = Cell(tip, s, text, 1, 1, 1)
 				-- a head wider than its prices: the last one takes the rest
 				if i == #col.cells then w = math.max(w, x + need - at) end
-				had[#had + 1] = w + PAD * 2
+				had[#had + 1] = col.tight and tight or w + PAD * 2
 				fs:SetPoint("LEFT", vals, "LEFT", at + PAD, 0)
 				at = at + (widths and widths[#had] or had[#had])
 			end
@@ -250,15 +267,32 @@ AssistantTipTable = AssistantTipTable or (function()
 		if Secret(s.mark) then s.mark = nil end
 		return x, had
 	end
+	-- the tight columns as they are, the others share the rest
+	local function Widths(s, had)
+		local out, free, places, left, n = {}, {}, {}, s.wide, 0
+		for _, col in ipairs(s.cols) do
+			for _ = 1, #col.cells do
+				n = n + 1
+				if col.tight then
+					out[n], left = had[n], left - had[n]
+				else
+					free[#free + 1], places[#places + 1] = had[n], n
+				end
+			end
+		end
+		if not free[1] then return Share(had, s.wide) end
+		for i, w in ipairs(Share(free, left)) do out[places[i]] = w end
+		return out
+	end
 	local function Draw(tip, s)
 		local had
 		s.width, had = Lay(tip, s)
-		if (s.wide or 0) > s.width then Lay(tip, s, Share(had, s.wide)) end
+		if (s.wide or 0) > s.width then Lay(tip, s, Widths(s, had)) end
 		Paint(tip, s)
 	end
 
 	local M = {}
-	function M.Add(tip, order, head, cells)
+	function M.Add(tip, order, head, cells, tight)
 		if not (tip:GetName() and cells[1]) then return false end
 		local s = State(tip)
 		if not Live(tip, s) then
@@ -273,7 +307,7 @@ AssistantTipTable = AssistantTipTable or (function()
 		for i = #s.cols, 1, -1 do
 			if s.cols[i].order == order then table.remove(s.cols, i) end
 		end
-		s.cols[#s.cols + 1] = { order = order, head = head, cells = cells }
+		s.cols[#s.cols + 1] = { order = order, head = head, cells = cells, tight = tight }
 		table.sort(s.cols, function(a, b) return a.order < b.order end)
 		Draw(tip, s)
 		return true
@@ -303,8 +337,9 @@ end)()
 -- own after it (user, 2026-12-26), each under its own head, Min and Median,
 -- not both under Auction (user, 2026-12-28). After Min how many are on sale at
 -- just that price, so that one stray cheap piece is seen for what it is (user,
--- 2026-12-30). The heads are the user's words (2026-12-30): "Auction min" the
--- lowest price, "Available" how many there are at it;
+-- 2026-12-30). The heads are the user's words (2026-12-30): "Auc Min" the
+-- lowest price, "#" how many there are at it, as in Craft; "Auc Med" the median,
+-- with a "#" of its own after it;
 -- nothing where only Auctionator's scan has a price, it does not
 -- say how many. Neither: no line. A reagent where you craft: one price, what the
 -- cheapest on sale costs, as Auctionator's To Craft counts it. Its mean and
@@ -316,12 +351,13 @@ end)()
 -- Both are columns of the small table above; lines only where one tooltip
 -- lists several items (a letter's), each with its own prices.
 local listed = setmetatable({}, { __mode = "k" })   -- [tip]: true while it is such a tooltip
-local HEADS = { MIN = "Auction min", AVAILABLE = "Available", MEDIAN = "Median" }   -- not words of Auctionator's
+local HEADS = { MIN = "Auc Min", AVAILABLE = "#", MEDIAN = "Auc Med",
+	AVAILABLE_MEDIAN = "#" }   -- not words of Auctionator's
 local function Column(tip, order, name, countString, cell)
 	if listed[tip] == true then return false end
 	local L = Auctionator.Locales and Auctionator.Locales.Apply
 	local ok, done = pcall(AssistantTipTable.Add, tip, order,
-		(HEADS[name] or L and L(name) or name) .. (countString or ""), { cell })
+		(HEADS[name] or L and L(name) or name) .. (countString or ""), { cell }, HEADS[name] == "#")
 	if not ok then Report("Tooltip table", done) end
 	return ok and done
 end
@@ -355,11 +391,11 @@ local function OurAuctionLine()
 		if cannotAuction or fromVendor then return end
 		countString = countString or ""
 		local times = countString ~= "" and count or 1
-		local ok, median, low, lowest, nLow
+		local ok, median, low, lowest, nLow, nMedian
 		if link and AuctionHouseAssistant_Price then
-			ok, median, low, lowest, nLow = pcall(AuctionHouseAssistant_Price, nil, link)
+			ok, median, low, lowest, nLow, nMedian = pcall(AuctionHouseAssistant_Price, nil, link)
 		end
-		if not ok then median, low, lowest, nLow = nil, nil, nil, nil end
+		if not ok then median, low, lowest, nLow, nMedian = nil, nil, nil, nil, nil end
 		local okB, buying = pcall(Buying, tip, link or "")
 		buying = okB and buying
 		if buying then
@@ -376,7 +412,11 @@ local function OurAuctionLine()
 		local inTable = low and Column(tip, 2, "MIN", countString, Text(low))
 		-- of the price shown: with no price of our own, no number either
 		if inTable and nLow then Column(tip, 2.2, "AVAILABLE", nil, tostring(nLow)) end
-		if median then inTable = Column(tip, 2.5, "MEDIAN", countString, Text(median)) or inTable end
+		if median then
+			local shown = Column(tip, 2.5, "MEDIAN", countString, Text(median))
+			if shown and nMedian then Column(tip, 2.7, "AVAILABLE_MEDIAN", nil, tostring(nMedian)) end
+			inTable = shown or inTable
+		end
 		if inTable then return end
 		tip:AddDoubleLine((Auctionator.Locales and Auctionator.Locales.Apply and Auctionator.Locales.Apply("AUCTION")
 			or "Auction") .. countString,
