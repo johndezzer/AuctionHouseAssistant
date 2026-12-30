@@ -52,26 +52,31 @@ local function Buying(tip, link)
 	return false
 end
 
--- A small table in an item's tooltip, one for all of our addons: Vendor, Min
--- and Median (Auction House Assistant), Have and In bank (Bag Assistant), in
--- the look of Professions Assistant's table of mobs (user, 2026-12-27: as
--- lines the prices stood at the far edge of a tooltip made wide by that
--- table). As wide as what is in it. The same code in both addons, the first
--- one loaded makes it: change it in both.
--- Add(tip, order, head, cells, tight): a column more, or that column anew; its
--- place goes by order; two cells: two prices under one head. tight: no share
--- of the room left over (user, 2026-12-30: "#" was as wide as a price), all such
--- columns equally wide, twice what two digits need (user, the same day). True
--- when it is in.
+-- A small table in an item's tooltip, one for all of our addons: what one costs,
+-- a price a row (user, 2026-12-30, by a drawing: side by side they made the
+-- tooltip too wide): Vendor, Auction min and median (Auction House Assistant), and
+-- how many are on sale at that price. In the look of Professions Assistant's
+-- table of mobs (user, 2026-12-27: as lines the prices stood at the far edge of
+-- a tooltip made wide by that table). The same code in Auction House Assistant
+-- and Bag Assistant, the first one loaded makes it: change it in both.
+-- Add(tip, order, name, price, count, per): a row more, or that row anew; its
+-- place goes by order; count: a text or nil, the column "#" is there when a row
+-- has one; per: the head over the prices. True when it is in.
+-- Corner(tip, text, name): how many you have, at the right of the item's name
+-- (user, the same day), nil: gone. Least(tip): the width that takes.
 -- IsLast(tip): nothing in the tooltip after the table.
--- Width(tip), Fit(tip, width): made as wide as the tables under it (user,
--- 2026-12-28: neat tables), in equal columns, as those are (user, 2026-12-30).
+-- Width(tip), Needs(tip): what it and each of its columns take, edges too.
+-- Fit(tip, width, widths): made as wide as the tables under it (user,
+-- 2026-12-28: neat tables), its columns too; without widths the names take the
+-- room left over.
 AssistantTipTable = AssistantTipTable or (function()
 	local PAD = 5
+	local EDGE = 10   -- of the game's tooltip: from its frame to its words
+	local BLANK = "\194\160"   -- a line of spaces at the end the game leaves out of the height
 	-- a corner of the round coin's picture, where there is nothing
 	local ROOM = " |TInterface\\MoneyFrame\\UI-CopperIcon:1:%d:0:0:64:64:0:1:0:1|t"
 	local states = setmetatable({}, { __mode = "k" })
-	local thinFont, rowFont, ruler
+	local thinFont, rowFont, ruler, nameRuler
 	-- what the game says of its own tooltip's lines can be a secret value, not to
 	-- be compared (user, 2026-12-28: an error at the auction house)
 	local function Secret(v) return type(issecretvalue) == "function" and issecretvalue(v) or false end
@@ -101,22 +106,33 @@ AssistantTipTable = AssistantTipTable or (function()
 		if s.bg then s.bg:Hide() end
 		if s.painted and s.painted.SetBorderColor then s.painted:SetBorderColor(1, 1, 1, 1) end
 		s.painted = nil
-		for _, th in ipairs(s.thin) do th[1]:SetFontObject(th[2] or GameTooltipText) end
-		s.thin, s.cols, s.first, s.mark, s.wide = {}, {}, nil, nil, nil
+		-- the last first: a line can be in it twice, its own font the earlier
+		for i = #s.thin, 1, -1 do s.thin[i][1]:SetFontObject(s.thin[i][2] or GameTooltipText) end
+		s.thin, s.rows, s.first, s.last, s.mark, s.wide, s.widths = {}, {}, nil, nil, nil, nil, nil
+	end
+	-- Professions Assistant's tables hold the width themselves (raWide)
+	local function Uncorner(tip, s)
+		if s.corner then s.corner:Hide() end
+		if s.least and not tip.raWide and tip.SetMinimumWidth then tip:SetMinimumWidth(0) end
+		s.least = nil
 	end
 	local function State(tip)
 		local s = states[tip]
 		if not s then
-			s = { cells = {}, texs = {}, thin = {}, cols = {}, cellsUsed = 0, texsUsed = 0 }
+			s = { cells = {}, texs = {}, thin = {}, rows = {}, cellsUsed = 0, texsUsed = 0 }
 			states[tip] = s
-			tip:HookScript("OnHide", function() Clear(s) end)
-			if tip:HasScript("OnTooltipCleared") then tip:HookScript("OnTooltipCleared", function() Clear(s) end) end
+			local function Gone()
+				Clear(s)
+				Uncorner(tip, s)
+			end
+			tip:HookScript("OnHide", Gone)
+			if tip:HasScript("OnTooltipCleared") then tip:HookScript("OnTooltipCleared", Gone) end
 		end
 		return s
 	end
 	-- its lines are still the ones it was laid on
 	local function Live(tip, s)
-		if not (s.first and tip:NumLines() >= s.first + 3) then return false end
+		if not (s.first and tip:NumLines() >= s.last) then return false end
 		local text = Line(tip, s.first + 1):GetText()
 		return Secret(text) or s.mark == nil or text == s.mark
 	end
@@ -174,79 +190,105 @@ AssistantTipTable = AssistantTipTable or (function()
 		return tx
 	end
 
-	-- Equal shares of `wide`; what needs more than its share has what it needs, the
-	-- others share the rest. The same as in Professions Assistant (Reagents.lua Share).
-	local function Share(needs, wide)
-		local out, left, n, each = {}, wide, #needs, 0
-		repeat
-			local again = false
-			each = math.floor(left / math.max(n, 1))
-			for i, w in ipairs(needs) do
-				if not out[i] and w > each then out[i], left, n, again = w, left - w, n - 1, true end
+	-- A price cut after each of its coins, so that the coins of all the rows
+	-- stand under each other: { gold's part, silver's, copper's }, some nil; nil:
+	-- not such a text.
+	local COINS = { "UI%-GoldIcon", "UI%-SilverIcon", "UI%-CopperIcon" }
+	local function Parts(price)
+		local parts, found = {}, false
+		local rest = price:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub(".-|T.-|t", function(part)
+			for i, coin in ipairs(COINS) do
+				if part:find(coin) and not parts[i] then
+					parts[i], found = part, true
+					return ""
+				end
 			end
-		until not again
-		local last = #needs   -- the odd pixels
-		for i in ipairs(needs) do
-			if not out[i] then out[i], left, last = each, left - each, i end
-		end
-		out[last] = out[last] + left
-		return out
+		end)
+		if found and not rest:find("%S") then return parts end
 	end
 
-	-- how wide the tight columns are, their edges too
-	local function Tight(tip, s)
-		local most
-		for _, col in ipairs(s.cols) do
-			if col.tight then
-				most = math.max(most or 0, (select(2, Cell(tip, s, col.head, 1, 1, 1))))
-				for _, text in ipairs(col.cells) do most = math.max(most, (select(2, Cell(tip, s, text, 1, 1, 1)))) end
+	-- The table drawn, the first column with the room left over, or all as Fit
+	-- said. What each column needs is kept (Needs).
+	local function Lay(tip, s)
+		Wipe(s)
+		local cols, per = 2, nil
+		for _, row in ipairs(s.rows) do
+			if row.count then cols = 3 end
+			per = row.per or per
+		end
+		local lines, needs = {}, { 0, 0, 0 }
+		local function Put(li, ci, text, r, g, b)
+			local fs, w = Cell(tip, s, text, r, g, b)
+			lines[li][ci], needs[ci] = fs, math.max(needs[ci], w)
+		end
+		lines[1] = {}
+		for ci, text in ipairs({ "Price", per or "", "#" }) do
+			if ci <= cols then Put(1, ci, text, 1, 0.80, 0.39) end
+		end
+		local coins, sums = { 0, 0, 0 }, {}
+		for i, row in ipairs(s.rows) do
+			lines[i + 1] = {}
+			Put(i + 1, 1, row.name, 1, 1, 1)
+			if row.count then Put(i + 1, 3, row.count, 1, 1, 1) end
+			local parts = Parts(row.price)
+			if parts then
+				sums[i + 1] = {}
+				for c = 1, 3 do
+					if parts[c] then
+						local fs, w = Cell(tip, s, parts[c], 1, 1, 1)
+						sums[i + 1][c], coins[c] = fs, math.max(coins[c], w)
+					end
+				end
+			else
+				Put(i + 1, 2, row.price, 1, 1, 1)
 			end
 		end
-		return most and math.max(((select(2, Cell(tip, s, "00", 1, 1, 1))) + PAD * 2) * 2, most + PAD * 4)
-	end
+		needs[2] = math.max(needs[2], coins[1] + coins[2] + coins[3])
+		needs[cols + 1] = nil
+		local total = 0
+		for ci = 1, cols do
+			needs[ci] = needs[ci] + PAD * 2
+			total = total + needs[ci]
+		end
+		s.needs, s.width = needs, total
 
-	-- widths: of each cell, its edges too; nil: as wide as what is in it. The
-	-- table's width back, and each cell's.
-	local function Lay(tip, s, widths)
-		Wipe(s)
-		local tight = Tight(tip, s)
-		Wipe(s)
-		local had = {}
-		local head, vals = Line(tip, s.first + 1), Line(tip, s.first + 2)
-		local function Up(x, from, point)   -- a line down to the table's foot
+		local widths = s.widths and #s.widths == cols and s.widths
+			or { needs[1] + math.max((s.wide or 0) - total, 0), needs[2], needs[3] }
+		local edges = { 0 }
+		for ci = 1, cols do edges[ci + 1] = edges[ci] + widths[ci] end
+		local wide = edges[cols + 1]
+		local head = Line(tip, s.first + 1)
+		local foot = Line(tip, s.first + #lines)
+		local function Across(line, point, y)
+			local tx = Tex(tip, s, "ARTWORK", 0.12, 0.22, 0.25, 1)
+			tx:SetHeight(1)
+			tx:SetWidth(wide)
+			tx:SetPoint("LEFT", line, point, 0, y)
+		end
+		Across(head, "TOPLEFT", 1)
+		for li, cells in ipairs(lines) do
+			local line = Line(tip, s.first + li)
+			Across(line, "BOTTOMLEFT", -1)
+			for ci = 1, cols do
+				if cells[ci] then cells[ci]:SetPoint("LEFT", line, "LEFT", edges[ci] + PAD, 0) end
+			end
+			local x = edges[2] + PAD
+			for c = 1, 3 do
+				x = x + coins[c]
+				local fs = sums[li] and sums[li][c]
+				if fs then fs:SetPoint("RIGHT", line, "LEFT", x, 0) end
+			end
+		end
+		for ci = 1, cols + 1 do
 			local tx = Tex(tip, s, "ARTWORK", 0.12, 0.22, 0.25, 1)
 			tx:SetWidth(1)
-			tx:SetPoint("TOPLEFT", head, point, x, from)
-			tx:SetPoint("BOTTOMLEFT", vals, "BOTTOMLEFT", x, -1)
+			tx:SetPoint("TOPLEFT", head, "TOPLEFT", edges[ci], 1)
+			tx:SetPoint("BOTTOMLEFT", foot, "BOTTOMLEFT", edges[ci], -1)
 		end
-		local x = 0
-		for _, col in ipairs(s.cols) do
-			Up(x, 1, "TOPLEFT")
-			local h, need = Cell(tip, s, col.head, 1, 0.80, 0.39)
-			local at = x
-			for i, text in ipairs(col.cells) do
-				if i > 1 then Up(at, -1, "BOTTOMLEFT") end
-				local fs, w = Cell(tip, s, text, 1, 1, 1)
-				-- a head wider than its prices: the last one takes the rest
-				if i == #col.cells then w = math.max(w, x + need - at) end
-				had[#had + 1] = col.tight and tight or w + PAD * 2
-				fs:SetPoint("LEFT", vals, "LEFT", at + PAD, 0)
-				at = at + (widths and widths[#had] or had[#had])
-			end
-			h:SetPoint("LEFT", head, "LEFT", x + PAD, 0)
-			x = at
-		end
-		Up(x, 1, "TOPLEFT")
 		local band = Tex(tip, s, "BORDER", 0.060, 0.125, 0.160, 1)
 		band:SetPoint("TOPLEFT", head, "TOPLEFT", 0, 1)
 		band:SetPoint("BOTTOMLEFT", head, "BOTTOMLEFT", 0, -1)
-		band:SetWidth(x)
-		for _, at in ipairs({ { head, "TOPLEFT", 1 }, { head, "BOTTOMLEFT", -1 }, { vals, "BOTTOMLEFT", -1 } }) do
-			local tx = Tex(tip, s, "ARTWORK", 0.12, 0.22, 0.25, 1)
-			tx:SetHeight(1)
-			tx:SetWidth(x)
-			tx:SetPoint("LEFT", at[1], at[2], 0, at[3])
-		end
+		band:SetWidth(wide)
 		-- the tooltip no narrower than the table: its line holds that much room
 		-- The picture in it grows with the line's font: measured, and set right.
 		-- With tables under it they hold the width (Fit).
@@ -259,72 +301,95 @@ AssistantTipTable = AssistantTipTable or (function()
 				ruler:SetFontObject(rowFont)
 				ruler:Hide()
 			end
-			ruler:SetText(ROOM:format(x))
+			ruler:SetText(ROOM:format(wide))
 			local w = ruler:GetStringWidth()
-			head:SetText(ROOM:format(w > x + 1 and math.max(1, math.floor(x * x / w)) or x))
+			head:SetText(ROOM:format(w > wide + 1 and math.max(1, math.floor(wide * wide / w)) or wide))
 		end
 		s.mark = head:GetText()
 		if Secret(s.mark) then s.mark = nil end
-		return x, had
-	end
-	-- the tight columns as they are, the others share the rest
-	local function Widths(s, had)
-		local out, free, places, left, n = {}, {}, {}, s.wide, 0
-		for _, col in ipairs(s.cols) do
-			for _ = 1, #col.cells do
-				n = n + 1
-				if col.tight then
-					out[n], left = had[n], left - had[n]
-				else
-					free[#free + 1], places[#places + 1] = had[n], n
-				end
-			end
-		end
-		if not free[1] then return Share(had, s.wide) end
-		for i, w in ipairs(Share(free, left)) do out[places[i]] = w end
-		return out
-	end
-	local function Draw(tip, s)
-		local had
-		s.width, had = Lay(tip, s)
-		if (s.wide or 0) > s.width then Lay(tip, s, Widths(s, had)) end
 		Paint(tip, s)
 	end
 
 	local M = {}
-	function M.Add(tip, order, head, cells, tight)
-		if not (tip:GetName() and cells[1]) then return false end
+	function M.Add(tip, order, name, price, count, per)
+		if not (tip:GetName() and name and price) then return false end
 		local s = State(tip)
 		if not Live(tip, s) then
 			Clear(s)
 			s.first = tip:NumLines() + 1
-			for _ = 1, 4 do tip:AddLine(" ") end
+			s.last = s.first + 2
+			for _ = 1, 3 do tip:AddLine(" ") end
 			Thin(tip, s, s.first)
 			Row(tip, s, s.first + 1)
-			Row(tip, s, s.first + 2)
-			Thin(tip, s, s.first + 3)
+			Thin(tip, s, s.last)
 		end
-		for i = #s.cols, 1, -1 do
-			if s.cols[i].order == order then table.remove(s.cols, i) end
+		local at
+		for i, row in ipairs(s.rows) do
+			if row.order == order then at = i end
 		end
-		s.cols[#s.cols + 1] = { order = order, head = head, cells = cells, tight = tight }
-		table.sort(s.cols, function(a, b) return a.order < b.order end)
-		Draw(tip, s)
+		if not at then
+			-- the line under the table becomes the row's, a new one under it; not
+			-- when something else stands there already
+			if tip:NumLines() ~= s.last then return false end
+			Line(tip, s.last):SetText(BLANK)
+			Row(tip, s, s.last)
+			tip:AddLine(" ")
+			s.last = s.last + 1
+			Thin(tip, s, s.last)
+			at = #s.rows + 1
+		end
+		s.rows[at] = { order = order, name = name, price = price, count = count, per = per }
+		table.sort(s.rows, function(a, b) return a.order < b.order end)
+		Lay(tip, s)
 		return true
+	end
+	function M.Corner(tip, text, name)
+		local s = State(tip)
+		Uncorner(tip, s)
+		if not (text and tip:GetName()) then return false end
+		if not s.corner then
+			s.corner = tip:CreateFontString(nil, "ARTWORK", "GameTooltipHeaderText")
+			s.corner:SetJustifyH("RIGHT")
+			s.corner:SetPoint("TOPRIGHT", tip, "TOPRIGHT", -EDGE, -EDGE)
+		end
+		s.corner:SetText(text)
+		s.corner:Show()
+		-- never over the name
+		local first = Line(tip, 1)
+		local w = first and first:GetStringWidth() or 0
+		if Secret(w) then
+			if not nameRuler then
+				nameRuler = UIParent:CreateFontString(nil, "ARTWORK", "GameTooltipHeaderText")
+				nameRuler:Hide()
+			end
+			nameRuler:SetText(name or "")
+			w = nameRuler:GetStringWidth()
+		end
+		s.least = math.ceil(w + s.corner:GetStringWidth()) + PAD * 3
+		if tip.SetMinimumWidth and not tip.raWide then tip:SetMinimumWidth(s.least + EDGE * 2) end
+		return true
+	end
+	function M.Least(tip)
+		local s = states[tip]
+		return s and s.least or 0
 	end
 	function M.IsLast(tip)
 		local s = states[tip]
-		return s and Live(tip, s) and tip:NumLines() == s.first + 3 or false
+		return s and Live(tip, s) and tip:NumLines() == s.last or false
 	end
 	function M.Width(tip)
 		local s = states[tip]
 		return s and Live(tip, s) and s.width or 0
 	end
-	function M.Fit(tip, width)
+	function M.Needs(tip)
+		local s = states[tip]
+		return s and Live(tip, s) and s.needs or nil
+	end
+	function M.Fit(tip, width, widths)
 		local s = states[tip]
 		if not (s and Live(tip, s)) then return end
-		s.wide = width
-		Draw(tip, s)
+		s.wide, s.widths = width, widths
+		Lay(tip, s)
 	end
 	return M
 end)()
@@ -333,14 +398,11 @@ end)()
 -- copper, then the median less 1 copper (user, 2026-12-26), both of the last
 -- look in Sell (AuctionHouseAssistant_Price). An item never looked at there
 -- has no median: only the lowest then, that of Auctionator's own scan. The
--- lowest stands right under the Vendor price, the median in a column of its
--- own after it (user, 2026-12-26), each under its own head, Min and Median,
--- not both under Auction (user, 2026-12-28). After Min how many are on sale at
--- just that price, so that one stray cheap piece is seen for what it is (user,
--- 2026-12-30). The heads are the user's words (2026-12-30): "Auc Min" the
--- lowest price, "#" how many there are at it, as in Craft; "Auc Med" the median,
--- with a "#" of its own after it;
--- nothing where only Auctionator's scan has a price, it does not
+-- lowest stands right under the Vendor price, the median under that (user,
+-- 2026-12-26), each with its own name, not both as Auction (user, 2026-12-28).
+-- Beside each how many are on sale at just that price, so that one stray cheap
+-- piece is seen for what it is (user, 2026-12-30), under "#", as in Craft;
+-- nothing there where only Auctionator's scan has a price, it does not
 -- say how many. Neither: no line. A reagent where you craft: one price, what the
 -- cheapest on sale costs, as Auctionator's To Craft counts it. Its mean and
 -- age of that price go. Its Vendor line stays, what a vendor pays you; where
@@ -348,16 +410,17 @@ end)()
 -- leather; user, 2026-12-26). Those are the prices Auctionator has seen at
 -- vendors, unlimited stock only, the same its To Craft counts with. What a
 -- vendor sells has no Auction line there (user, 2026-12-26: threads, dyes).
--- Both are columns of the small table above; lines only where one tooltip
+-- Both are rows of the small table above; lines only where one tooltip
 -- lists several items (a letter's), each with its own prices.
 local listed = setmetatable({}, { __mode = "k" })   -- [tip]: true while it is such a tooltip
-local HEADS = { MIN = "Auc Min", AVAILABLE = "#", MEDIAN = "Auc Med",
-	AVAILABLE_MEDIAN = "#" }   -- not words of Auctionator's
-local function Column(tip, order, name, countString, cell)
+-- not words of Auctionator's; whole ones, a row has the room (user, 2026-12-30)
+local NAMES = { MIN = "Auction min", MEDIAN = "Auction median" }
+-- number: how many on sale at that price, nil when not known
+local function PriceRow(tip, order, name, countString, price, number)
 	if listed[tip] == true then return false end
 	local L = Auctionator.Locales and Auctionator.Locales.Apply
-	local ok, done = pcall(AssistantTipTable.Add, tip, order,
-		(HEADS[name] or L and L(name) or name) .. (countString or ""), { cell }, HEADS[name] == "#")
+	local ok, done = pcall(AssistantTipTable.Add, tip, order, NAMES[name] or L and L(name) or name, price,
+		number and tostring(number), "For" .. (countString and countString ~= "" and countString or " one"))
 	if not ok then Report("Tooltip table", done) end
 	return ok and done
 end
@@ -409,14 +472,9 @@ local function OurAuctionLine()
 		if not (median or low) then return end
 		local money = Auctionator.Utilities and Auctionator.Utilities.CreatePaddedMoneyString or GetMoneyString
 		local function Text(one) return WHITE_FONT_COLOR:WrapTextInColorCode(money(one * times)) end
-		local inTable = low and Column(tip, 2, "MIN", countString, Text(low))
-		-- of the price shown: with no price of our own, no number either
-		if inTable and nLow then Column(tip, 2.2, "AVAILABLE", nil, tostring(nLow)) end
-		if median then
-			local shown = Column(tip, 2.5, "MEDIAN", countString, Text(median))
-			if shown and nMedian then Column(tip, 2.7, "AVAILABLE_MEDIAN", nil, tostring(nMedian)) end
-			inTable = shown or inTable
-		end
+		-- the numbers are of the prices shown: with no price of our own, none
+		local inTable = low and PriceRow(tip, 2, "MIN", countString, Text(low), nLow)
+		if median then inTable = PriceRow(tip, 3, "MEDIAN", countString, Text(median), nMedian) or inTable end
 		if inTable then return end
 		tip:AddDoubleLine((Auctionator.Locales and Auctionator.Locales.Apply and Auctionator.Locales.Apply("AUCTION")
 			or "Auction") .. countString,
@@ -439,7 +497,7 @@ local function OurAuctionLine()
 			local C, U = Auctionator.Config, Auctionator.Utilities
 			if not (price > 0 and C.Get(C.Options.VENDOR_TOOLTIPS)) then return end
 			local money = U and U.CreatePaddedMoneyString or GetMoneyString
-			if Column(tip, 1, "VENDOR", countString, WHITE_FONT_COLOR:WrapTextInColorCode(money(price))) then
+			if PriceRow(tip, 1, "VENDOR", countString, WHITE_FONT_COLOR:WrapTextInColorCode(money(price))) then
 				-- the game's own price goes, as with Auctionator's line
 				if not Auctionator.Constants.IsRetail and GameTooltip_ClearMoney then GameTooltip_ClearMoney(tip) end
 				return

@@ -6,8 +6,8 @@ For World of Warcraft Forever.
 
 - **[Auctionator](https://www.curseforge.com/wow/addons/auctionator)**:
   Market moves are read from its price history, and the price lines in item
-  tooltips are drawn by it: Auc Min is the lowest price on sale, Auc Med the middle one,
-  each less 1 copper; #, after each, is how many there are at that price. They
+  tooltips are drawn by it: Auction min is the lowest price on sale, Auction median the middle one,
+  each less 1 copper; #, beside each, is how many there are at that price. They
   are read when you open the auction house (all of it at once, no more than
   every 15 minutes) and when you look at an item in Sell or open it to buy. For an item not on
   sale then, the lowest is from Auctionator's last scan. A reagent in the profession window shows one price, what
