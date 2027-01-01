@@ -68,7 +68,8 @@ end
 -- Width(tip), Needs(tip): what it and each of its columns take, edges too.
 -- Fit(tip, width, widths): made as wide as the tables under it (user,
 -- 2026-12-28: neat tables), its columns too; without widths the names take the
--- room left over.
+-- room left over. Not called: as wide as the tooltip (user, 2027-01-01: next to
+-- a long text it ended halfway).
 AssistantTipTable = AssistantTipTable or (function()
 	local PAD = 5
 	local EDGE = 10   -- of the game's tooltip: from its frame to its words
@@ -110,6 +111,12 @@ AssistantTipTable = AssistantTipTable or (function()
 		for i = #s.thin, 1, -1 do s.thin[i][1]:SetFontObject(s.thin[i][2] or GameTooltipText) end
 		s.thin, s.rows, s.first, s.last, s.mark, s.wide, s.widths = {}, {}, nil, nil, nil, nil, nil
 	end
+	-- the room for words in the tooltip as it is now, 0: kept secret
+	local function Inner(tip)
+		local w = tip:GetWidth()
+		return not Secret(w) and math.floor((w or 0) - EDGE * 2 + 0.5) or 0
+	end
+	local Follow
 	-- Professions Assistant's tables hold the width themselves (raWide)
 	local function Uncorner(tip, s)
 		if s.corner then s.corner:Hide() end
@@ -126,6 +133,7 @@ AssistantTipTable = AssistantTipTable or (function()
 				Uncorner(tip, s)
 			end
 			tip:HookScript("OnHide", Gone)
+			tip:HookScript("OnSizeChanged", function(self) Follow(self) end)
 			if tip:HasScript("OnTooltipCleared") then tip:HookScript("OnTooltipCleared", Gone) end
 		end
 		return s
@@ -211,6 +219,7 @@ AssistantTipTable = AssistantTipTable or (function()
 	-- said. What each column needs is kept (Needs).
 	local function Lay(tip, s)
 		Wipe(s)
+		s.inner = Inner(tip)
 		local cols, per = 2, nil
 		for _, row in ipairs(s.rows) do
 			if row.count then cols = 3 end
@@ -253,7 +262,7 @@ AssistantTipTable = AssistantTipTable or (function()
 		s.needs, s.width = needs, total
 
 		local widths = s.widths and #s.widths == cols and s.widths
-			or { needs[1] + math.max((s.wide or 0) - total, 0), needs[2], needs[3] }
+			or { needs[1] + math.max((s.wide or s.inner) - total, 0), needs[2], needs[3] }
 		local edges = { 0 }
 		for ci = 1, cols do edges[ci + 1] = edges[ci] + widths[ci] end
 		local wide = edges[cols + 1]
@@ -298,7 +307,8 @@ AssistantTipTable = AssistantTipTable or (function()
 		end
 		-- the tooltip no narrower than the table: its line holds that much room
 		-- The picture in it grows with the line's font: measured, and set right.
-		-- With tables under it they hold the width (Fit).
+		-- With tables under it they hold the width (Fit). Only what it needs, not
+		-- what it was drawn out to: the tooltip could never get narrower again.
 		if s.wide then
 			head:SetText(ROOM:format(1))
 		else
@@ -308,13 +318,19 @@ AssistantTipTable = AssistantTipTable or (function()
 				ruler:SetFontObject(rowFont)
 				ruler:Hide()
 			end
-			ruler:SetText(ROOM:format(wide))
+			ruler:SetText(ROOM:format(total))
 			local w = ruler:GetStringWidth()
-			head:SetText(ROOM:format(w > wide + 1 and math.max(1, math.floor(wide * wide / w)) or wide))
+			head:SetText(ROOM:format(w > total + 1 and math.max(1, math.floor(total * total / w)) or total))
 		end
 		s.mark = head:GetText()
 		if Secret(s.mark) then s.mark = nil end
 		Paint(tip, s)
+	end
+
+	-- The tooltip has another width, by a line of anyone's: the table goes along.
+	function Follow(tip)
+		local s = states[tip]
+		if s and not s.wide and s.inner and Live(tip, s) and Inner(tip) ~= s.inner then Lay(tip, s) end
 	end
 
 	local M = {}
@@ -348,6 +364,15 @@ AssistantTipTable = AssistantTipTable or (function()
 		s.rows[at] = { order = order, name = name, price = price, count = count, per = per }
 		table.sort(s.rows, function(a, b) return a.order < b.order end)
 		Lay(tip, s)
+		-- once more when it is all there: a width that went and came back in
+		-- between is no change to the game
+		if not s.due then
+			s.due = true
+			C_Timer.After(0, function()
+				s.due = nil
+				Follow(tip)
+			end)
+		end
 		return true
 	end
 	function M.Corner(tip, text, name)

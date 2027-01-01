@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Item tooltips: the table of prices is always as wide as the tooltip; beside a long text it ended halfway.
 - Sell tab: the list shows where your price stands: a green frame around the auctions at the same price, a green line between two rows when there is none. A click on a price in "Price put in" scrolls the list there.
 - Sell tab: "Price put in" is a table now, with a column Available: how many are on sale at just that price; a grey 0 where there is none. The price buttons are equally wide. No more holes between the coins in "On sale now".
 - Sell tab: a choice in "Price put in" changes the price also while not all the auctions are in ("1421+"): only the mark moved, the old price stayed.
