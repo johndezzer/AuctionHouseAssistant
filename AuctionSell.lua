@@ -1517,6 +1517,7 @@ if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
 	local flight -- the one asked for: { id, key, gear, t, pages }
 	local failed, unknown = {}, nil
 	local lastSent, lastPaint, changed = 0, 0, false
+	local more = false -- painted while still searching: once more at the end
 	local BUSY_FRAMES = { "AuctionatorSellingFrame", "AuctionatorCancellingFrame", "AuctionatorBuyItemFrame",
 		"AuctionatorBuyCommodityFrame" }
 	local function Busy()
@@ -1575,8 +1576,9 @@ if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
 		return n, #w.ids
 	end
 	local function Paint(all)
-		changed, lastPaint = false, GetTime()
-		if RecipeAssistant_PricesChanged then pcall(RecipeAssistant_PricesChanged) end
+		changed, lastPaint, more = false, GetTime(), not all
+		-- its columns are measured at the end only (user, 2026-12-30)
+		if RecipeAssistant_PricesChanged then pcall(RecipeAssistant_PricesChanged, more) end
 		if all and BagAssistant_Refresh then pcall(BagAssistant_Refresh) end
 	end
 	local function Failed(id)
@@ -1710,7 +1712,7 @@ if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
 		if flight or now - lastSent < QUERY_GAP or Busy() then return end
 		local id = Next()
 		if not id then
-			if changed then Paint(true) end
+			if changed or more then Paint(true) end
 			return
 		end
 		local ready = C_AuctionHouse.IsThrottledMessageSystemReady
@@ -1743,7 +1745,7 @@ if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
 				C_Timer.After(1, Tick)
 			elseif event == "AUCTION_HOUSE_CLOSED" then
 				opening, flight = opening + 1, nil
-				if changed then Paint(true) end
+				if changed or more then Paint(true) end
 			else
 				local commodity = type(what) == "number"
 				local id = commodity and what or type(what) == "table" and what.itemID
