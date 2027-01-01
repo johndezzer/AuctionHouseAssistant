@@ -67,8 +67,8 @@ end
 -- IsLast(tip): nothing in the tooltip after the table.
 -- Width(tip), Needs(tip): what it and each of its columns take, edges too.
 -- Fit(tip, width, widths): made as wide as the tables under it (user,
--- 2026-12-28: neat tables), its columns too; without widths the names take the
--- room left over. Not called: as wide as the tooltip (user, 2027-01-01: next to
+-- 2026-12-28: neat tables), its columns too; without widths the names and
+-- the prices share the room in halves. Not called: as wide as the tooltip (user, 2027-01-01: next to
 -- a long text it ended halfway).
 AssistantTipTable = AssistantTipTable or (function()
 	local PAD = 5
@@ -215,8 +215,8 @@ AssistantTipTable = AssistantTipTable or (function()
 		if found and not rest:find("%S") then return parts end
 	end
 
-	-- The table drawn, the first column with the room left over, or all as Fit
-	-- said. What each column needs is kept (Needs).
+	-- The table drawn, the first two columns sharing the room left over, or all as
+	-- Fit said. What each column needs is kept (Needs).
 	local function Lay(tip, s)
 		Wipe(s)
 		s.inner = Inner(tip)
@@ -262,7 +262,13 @@ AssistantTipTable = AssistantTipTable or (function()
 		s.needs, s.width = needs, total
 
 		local widths = s.widths and #s.widths == cols and s.widths
-			or { needs[1] + math.max((s.wide or s.inner) - total, 0), needs[2], needs[3] }
+		if not widths then
+			-- the names and the prices share the room in halves (user, 2027-01-01: all
+			-- of it went to the names), unless one of them needs more; "#" as it is
+			local room = math.max(s.wide or s.inner, total) - (needs[3] or 0)
+			local first = math.min(math.max(math.floor(room / 2), needs[1]), room - needs[2])
+			widths = { first, room - first, needs[3] }
+		end
 		local edges = { 0 }
 		for ci = 1, cols do edges[ci + 1] = edges[ci] + widths[ci] end
 		local wide = edges[cols + 1]

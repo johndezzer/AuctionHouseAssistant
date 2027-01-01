@@ -2665,6 +2665,15 @@ end
 -- ------------------------------------------------------------ setup
 local ev = CreateFrame("Frame")
 
+-- No deposit from the game for a quantity of 0 (Max, with nothing to post just
+-- then): its Sell frame counted on with nil, a Lua error (seen 2027-01-01).
+-- Nothing instead; Create Auction stays grey, as for any empty quantity.
+local function GuardDeposit(frame)
+	local orig = frame.GetDepositAmount
+	if not orig then return end
+	frame.GetDepositAmount = function(...) return orig(...) or 0 end
+end
+
 local function Setup()
 	-- The window dragged by its title bar (Move.lua), whatever the rest finds.
 	if ns.MoveAH and AuctionHouseFrame then
@@ -2682,6 +2691,7 @@ local function Setup()
 	Wrap()
 	origBest = sell.GetBestEntry
 	sell.GetBestEntry = BestEntry
+	GuardDeposit(sell)
 	-- Not iterateExisting: that passes (frame, elementData) without the owner.
 	-- Wrap's DirtyScrollFrame sets up every row again anyway.
 	ScrollUtil.AddInitializedFrameCallback(list.ScrollBox, MarkRow, ev, false)
@@ -2715,6 +2725,7 @@ local function Setup()
 	cSell = AuctionHouseFrame.CommoditiesSellFrame
 	if cSell and cSell.PostButton and cSell.PriceInput then
 		mark.Watch(mark.ListOf(cSell))
+		GuardDeposit(cSell)
 		hooksecurefunc(cSell, "SetItem", function() auto[cSell] = nil end)
 		hooksecurefunc(cSell, "UpdatePostState", SafeCommodityLabel)
 		hooksecurefunc(cSell, "SetItem", SafeCommodityLabel)
